@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActivityLogEntity
+import com.example.data.EconomySettingsEntity
+import com.example.data.GameConfigEntity
 import com.example.data.GameRules
 import com.example.data.RepoResult
 import com.example.data.ScratchOutcome
@@ -13,9 +15,12 @@ import com.example.data.SpinEarnRepository
 import com.example.data.SpinOutcome
 import com.example.data.SupportTicketEntity
 import com.example.data.SupportTicketWithUser
+import com.example.data.TopUpRequestEntity
+import com.example.data.TopUpWithUser
 import com.example.data.UserEntity
 import com.example.data.WithdrawalEntity
 import com.example.data.WithdrawalWithUser
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,6 +52,7 @@ enum class GameMode(val label: String) {
 
 enum class AdminTab(val label: String) {
     OVERVIEW("Overview"),
+    GAMES("Games"),
     PAYOUTS("Payouts"),
     USERS("Users"),
     TICKETS("Tickets")
@@ -71,6 +77,9 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
 
     private val _selectedGameMode = MutableStateFlow(GameMode.SPIN)
     val selectedGameMode: StateFlow<GameMode> = _selectedGameMode.asStateFlow()
+
+    private val _selectedGameId = MutableStateFlow<GameId?>(null)
+    val selectedGameId: StateFlow<GameId?> = _selectedGameId.asStateFlow()
 
     private val _selectedAdminTab = MutableStateFlow(AdminTab.OVERVIEW)
     val selectedAdminTab: StateFlow<AdminTab> = _selectedAdminTab.asStateFlow()
@@ -137,6 +146,48 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         .flatMapLatest { id -> if (id != null) repo.observeUserActivities(id) else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // --- Game Configs, Economy, Referrals, Ads & Top-Ups ---
+    val gameConfigsList: StateFlow<List<GameConfigEntity>> = repo.observeAllGameConfigs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val gameConfigsMap: StateFlow<Map<String, GameConfigEntity>> = gameConfigsList
+        .map { list -> list.associateBy { it.gameId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val economySettings: StateFlow<EconomySettingsEntity> = repo.observeEconomySettings()
+        .map { it ?: EconomySettingsEntity() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EconomySettingsEntity())
+
+    val referredUsers: StateFlow<List<UserEntity>> = currentUser
+        .flatMapLatest { user ->
+            if (user != null) repo.observeReferredUsers(user.username) else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val referralBonusEarned: StateFlow<Long> = sessionUserId
+        .flatMapLatest { id -> if (id != null) repo.observeReferralBonusEarned(id) else flowOf(0L) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val adViewsToday: StateFlow<Int> = sessionUserId
+        .flatMapLatest { id -> if (id != null) repo.observeAdViewsToday(id) else flowOf(0) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val userTopUps: StateFlow<List<TopUpRequestEntity>> = sessionUserId
+        .flatMapLatest { id -> if (id != null) repo.observeUserTopUps(id) else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allTopUps: StateFlow<List<TopUpWithUser>> = repo.observeAllTopUps()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pendingTopUpCount: StateFlow<Int> = repo.observePendingTopUpCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    init {
+        viewModelScope.launch {
+            repo.ensureDefaultsSeeded(GameId.entries.map { it.name to it.title })
+        }
+    }
+
     fun clearFeedback() {
         _feedback.value = null
     }
@@ -162,7 +213,19 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
 
     fun openGame(mode: GameMode) {
         _selectedGameMode.value = mode
+        _selectedGameId.value = when (mode) {
+            GameMode.SPIN -> GameId.SPIN_WHEEL
+            GameMode.SLOTS -> GameId.SLOT_MACHINE
+            GameMode.SCRATCH -> GameId.SCRATCH_CARD
+        }
         _selectedUserTab.value = UserTab.GAMES
+    }
+
+    fun openGameById(gameId: GameId?) {
+        _selectedGameId.value = gameId
+        if (gameId != null) {
+            _selectedUserTab.value = UserTab.GAMES
+        }
     }
 
     fun selectAdminTab(tab: AdminTab) {
@@ -264,6 +327,44 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         val userId = sessionUserId.value ?: return
         viewModelScope.launch {
             val res = repo.scratchCard(userId)
+            onResult(res)
+            if (res is RepoResult.Error) postMessage(res.message, true)
+        }
+    }
+
+    fun startWager(gameTitle: String, betPoints: Long, onResult: (RepoResult<Long>) -> Unit) {
+        val userId = sessionUserId.value ?: return
+        viewModelScope.launch {
+            val res = repo.startWager(userId, gameTitle, betPoints)
+            onResult(res)
+            if (res is RepoResult.Error) postMessage(res.message, true)
+        }
+    }
+
+    fun creditGameWin(
+        gameTitle: String,
+        winPoints: Long,
+        detail: String,
+        onResult: (RepoResult<Long>) -> Unit = {}
+    ) {
+        val userId = sessionUserId.value ?: return
+        viewModelScope.launch {
+            val res = repo.creditGameWin(userId, gameTitle, winPoints, detail)
+            onResult(res)
+            if (res is RepoResult.Error) postMessage(res.message, true)
+        }
+    }
+
+    fun settleInstantGame(
+        gameTitle: String,
+        betPoints: Long,
+        payoutPoints: Long,
+        detail: String,
+        onResult: (RepoResult<Long>) -> Unit
+    ) {
+        val userId = sessionUserId.value ?: return
+        viewModelScope.launch {
+            val res = repo.settleInstantGame(userId, gameTitle, betPoints, payoutPoints, detail)
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
@@ -397,6 +498,94 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _isBusy.value = true
             when (val res = repo.replyAndResolveTicket(ticketId, reply, markResolved)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    // --- Referral, Rewarded Ad & Top-Up Actions ---
+    fun applyLateReferralCode(code: String, onSuccess: () -> Unit = {}) {
+        val userId = sessionUserId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = repo.applyLateReferralCode(userId, code)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun claimRewardedAd() {
+        val userId = sessionUserId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = repo.claimRewardedAd(userId)) {
+                is RepoResult.Success -> postMessage(res.message, false)
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun requestPointTopUp(
+        packName: String,
+        pointsAmount: Long,
+        priceInr: Double,
+        referenceId: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val userId = sessionUserId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = repo.requestPointTopUp(userId, packName, pointsAmount, priceInr, referenceId)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun processTopUpRequest(topUpId: Long, approve: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = repo.processTopUpRequest(topUpId, approve)) {
+                is RepoResult.Success -> postMessage(res.message, false)
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun updateGameConfig(config: GameConfigEntity, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = repo.updateGameConfig(config)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun updateEconomySettings(settings: EconomySettingsEntity, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = repo.updateEconomySettings(settings)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()

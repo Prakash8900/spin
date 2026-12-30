@@ -1,6 +1,6 @@
 {
   "name": "SpinEarn",
-  "description": "Spin & Earn rewards Android app with Spin Wheel, Slot Machine, Scratch Cards, Daily Bonus, Referrals, Withdrawals, Support Tickets, and a full Admin Panel.",
+  "description": "SpinEarn rewards Android app with 18 playable arcade & casino-style games (Spin Wheel, Slots, Scratch Cards, Crash Aviator, Mines, Plinko, Dice, Coin Flip, Hi-Lo, Blackjack 21, Roulette, Dragon vs Tiger, Andar Bahar, 7 Up 7 Down, Keno, Tower Climb, Color Prediction, Limbo) plus a full Admin Panel.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

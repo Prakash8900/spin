@@ -15,6 +15,8 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.rounded.AddCard
+import androidx.compose.material.icons.rounded.OndemandVideo
 import com.example.data.ActivityType
 import com.example.data.GameRules
 import com.example.ui.theme.SpinEarnTokens
@@ -22,6 +24,10 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+fun formatCurrencyInr(amount: Double): String {
+    return String.format(Locale.US, "₹%.2f", amount)
+}
 
 fun formatPoints(value: Long): String {
     return NumberFormat.getNumberInstance(Locale.US).format(value)
@@ -53,7 +59,7 @@ fun formatTimeAgo(timestamp: Long): String {
 }
 
 fun activityIcon(type: String): ImageVector = when (type) {
-    ActivityType.SPIN_WIN -> Icons.Rounded.EmojiEvents
+    ActivityType.SPIN_WIN, ActivityType.CASINO_WIN -> Icons.Rounded.EmojiEvents
     ActivityType.SLOT_WIN -> Icons.Rounded.Casino
     ActivityType.SCRATCH_WIN -> Icons.Rounded.ConfirmationNumber
     ActivityType.BONUS_CLAIM -> Icons.Rounded.CalendarMonth
@@ -62,7 +68,9 @@ fun activityIcon(type: String): ImageVector = when (type) {
     ActivityType.WITHDRAWAL_APPROVED -> Icons.Rounded.CheckCircle
     ActivityType.WITHDRAWAL_REJECTED -> Icons.Rounded.Replay
     ActivityType.ADMIN_UPDATE -> Icons.Rounded.AdminPanelSettings
-    ActivityType.SLOT_LOSS, ActivityType.SCRATCH_LOSS -> Icons.Rounded.Cancel
+    ActivityType.AD_REWARD -> Icons.Rounded.OndemandVideo
+    ActivityType.TOPUP_CREDIT -> Icons.Rounded.AddCard
+    ActivityType.SLOT_LOSS, ActivityType.SCRATCH_LOSS, ActivityType.CASINO_LOSS -> Icons.Rounded.Cancel
     else -> Icons.Rounded.Info
 }
 
@@ -73,14 +81,18 @@ fun activityAccent(type: String): Color {
         ActivityType.SPIN_WIN,
         ActivityType.SLOT_WIN,
         ActivityType.SCRATCH_WIN,
+        ActivityType.CASINO_WIN,
         ActivityType.WITHDRAWAL_APPROVED -> extras.success
-        ActivityType.BONUS_CLAIM -> androidx.compose.material3.MaterialTheme.colorScheme.primary
+        ActivityType.BONUS_CLAIM,
+        ActivityType.TOPUP_CREDIT -> androidx.compose.material3.MaterialTheme.colorScheme.primary
         ActivityType.REFERRAL,
         ActivityType.ADMIN_UPDATE -> extras.plum
-        ActivityType.WITHDRAWAL_REQUEST -> extras.gold
+        ActivityType.WITHDRAWAL_REQUEST,
+        ActivityType.AD_REWARD -> extras.gold
         ActivityType.WITHDRAWAL_REJECTED -> extras.danger
         ActivityType.SLOT_LOSS,
-        ActivityType.SCRATCH_LOSS -> androidx.compose.material3.MaterialTheme.colorScheme.outline
+        ActivityType.SCRATCH_LOSS,
+        ActivityType.CASINO_LOSS -> androidx.compose.material3.MaterialTheme.colorScheme.outline
         else -> androidx.compose.material3.MaterialTheme.colorScheme.primary
     }
 }

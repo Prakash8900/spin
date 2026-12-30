@@ -55,8 +55,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ActivityLogEntity
-import com.example.data.GameRules
+import com.example.data.EconomySettingsEntity
 import com.example.data.UserEntity
+import com.example.ui.GameId
 import com.example.ui.GameMode
 import com.example.ui.components.ActivityRow
 import com.example.ui.components.EmptyStateCard
@@ -69,10 +70,13 @@ import com.example.ui.theme.SpinEarnTokens
 fun UserHomeScreen(
     user: UserEntity,
     recentActivities: List<ActivityLogEntity>,
+    economy: EconomySettingsEntity,
     canClaimBonus: Boolean,
     isBusy: Boolean,
     onClaimDailyBonus: () -> Unit,
     onOpenGame: (GameMode) -> Unit,
+    onOpenGameById: (GameId) -> Unit,
+    onOpenAllGames: () -> Unit,
     onOpenRefer: () -> Unit,
     onViewAllHistory: () -> Unit,
     modifier: Modifier = Modifier
@@ -258,7 +262,7 @@ fun UserHomeScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Daily Bonus (+${GameRules.DAILY_BONUS_POINTS} pts)",
+                            text = "Daily Bonus (+${economy.dailyBonusPts} pts)",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -284,16 +288,53 @@ fun UserHomeScreen(
 
         // Play Zone Cards
         item {
-            Text(
-                text = "Quick Play",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Viral Games (18)",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                TextButton(
+                    onClick = onOpenAllGames,
+                    modifier = Modifier.testTag("home_explore_all_games_button")
+                ) {
+                    Text("Explore All")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GameShortcutCard(
+                        title = "Crash Aviator",
+                        subtitle = "Up to 25× • HOT",
+                        icon = GameId.CRASH.icon,
+                        accent = Color(GameId.CRASH.accentHex),
+                        onClick = { onOpenGameById(GameId.CRASH) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GameShortcutCard(
+                        title = "Mines",
+                        subtitle = "5×5 Gems • HOT",
+                        icon = GameId.MINES.icon,
+                        accent = Color(GameId.MINES.accentHex),
+                        onClick = { onOpenGameById(GameId.MINES) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GameShortcutCard(
                         title = "Spin Wheel",
@@ -318,6 +359,24 @@ fun UserHomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GameShortcutCard(
+                        title = "Roulette",
+                        subtitle = "0–36 • 36× zero",
+                        icon = GameId.ROULETTE.icon,
+                        accent = Color(GameId.ROULETTE.accentHex),
+                        onClick = { onOpenGameById(GameId.ROULETTE) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GameShortcutCard(
+                        title = "Dragon Tiger",
+                        subtitle = "Tie 8× • HOT",
+                        icon = GameId.DRAGON_TIGER.icon,
+                        accent = Color(GameId.DRAGON_TIGER.accentHex),
+                        onClick = { onOpenGameById(GameId.DRAGON_TIGER) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GameShortcutCard(
                         title = "Scratch Cards",
                         subtitle = "Instant prizes",
                         icon = Icons.Rounded.ConfirmationNumber,
@@ -329,7 +388,7 @@ fun UserHomeScreen(
                     )
                     GameShortcutCard(
                         title = "Refer & Earn",
-                        subtitle = "+50 pts each",
+                        subtitle = "+${economy.referralBonusPts} pts each",
                         icon = Icons.Rounded.GroupAdd,
                         accent = extras.plum,
                         onClick = onOpenRefer,

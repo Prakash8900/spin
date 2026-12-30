@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Key
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,21 +57,31 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.data.GameRules
+import com.example.data.EconomySettingsEntity
 import com.example.data.SupportTicketEntity
 import com.example.data.TicketStatus
+import com.example.data.TopUpRequestEntity
 import com.example.data.UserEntity
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.formatDate
 import com.example.ui.formatDateTime
+import com.example.ui.formatPoints
 import com.example.ui.theme.SpinEarnTokens
 
 @Composable
 fun ProfileScreen(
     user: UserEntity,
     tickets: List<SupportTicketEntity>,
+    economy: EconomySettingsEntity,
+    referredUsers: List<UserEntity>,
+    referralBonusEarned: Long,
+    adViewsToday: Int,
+    topUps: List<TopUpRequestEntity>,
     isBusy: Boolean,
+    onApplyReferralCode: (code: String, onSuccess: () -> Unit) -> Unit,
+    onClaimRewardedAd: () -> Unit,
+    onRequestTopUp: (packName: String, points: Long, priceInr: Double, refId: String, onSuccess: () -> Unit) -> Unit,
     onChangePassword: (current: String, newPw: String, confirm: String, onSuccess: () -> Unit) -> Unit,
     onSubmitTicket: (subject: String, message: String, onSuccess: () -> Unit) -> Unit,
     onOpenAdminPortal: () -> Unit,
@@ -80,8 +92,11 @@ fun ProfileScreen(
     val extras = SpinEarnTokens.extras
     var showChangePwDialog by remember { mutableStateOf(false) }
     var copiedNotice by remember { mutableStateOf(false) }
+    var lateRefCode by rememberSaveable { mutableStateOf("") }
     var ticketSubject by rememberSaveable { mutableStateOf("") }
     var ticketMessage by rememberSaveable { mutableStateOf("") }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapMs by remember { mutableStateOf(0L) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -135,35 +150,22 @@ fun ProfileScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { showChangePwDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_change_password_button")
-                        ) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Password", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onOpenAdminPortal,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_admin_button")
-                        ) {
-                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Admin", maxLines = 1)
-                        }
+                    OutlinedButton(
+                        onClick = { showChangePwDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_change_password_button")
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Change Password", maxLines = 1)
                     }
                 }
             }
         }
 
-        // Real DB Referral Code Card (fixed bug from old index.html!)
+        // Real DB Referral Code & Tracking Card
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -183,16 +185,56 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Refer & Earn (+${GameRules.REFERRAL_BONUS_POINTS} pts each)",
+                            text = "Refer & Earn (+${economy.referralBonusPts} pts each)",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Text(
-                        text = "Share your personal code below. Both you and your friend receive bonus points when they register!",
+                        text = "Share your personal code below. Both you and your friend receive bonus points when they apply it!",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // Live Referral Summary Strip
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "FRIENDS INVITED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${referredUsers.size}",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = extras.plum
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "REFERRAL EARNED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "+${formatPoints(referralBonusEarned)} pts",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = extras.success
+                                )
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -224,7 +266,7 @@ fun ProfileScreen(
                                         type = "text/plain"
                                         putExtra(
                                             Intent.EXTRA_TEXT,
-                                            "Join SpinEarn using my referral code ${user.referralCode} and we both earn 50 bonus points!"
+                                            "Join SpinEarn using my referral code ${user.referralCode} and we both earn ${economy.referralBonusPts} bonus points!"
                                         )
                                     }
                                     context.startActivity(Intent.createChooser(shareIntent, "Share referral code"))
@@ -242,8 +284,90 @@ fun ProfileScreen(
                             color = extras.success
                         )
                     }
+
+                    // One-time late referral code entry
+                    if (user.referredBy.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = lateRefCode,
+                                onValueChange = { lateRefCode = it.uppercase() },
+                                label = { Text("Have a friend's code?") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("late_referral_input")
+                            )
+                            Button(
+                                onClick = {
+                                    onApplyReferralCode(lateRefCode) { lateRefCode = "" }
+                                },
+                                enabled = !isBusy && lateRefCode.trim().length >= 3,
+                                colors = ButtonDefaults.buttonColors(containerColor = extras.plum),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("apply_late_referral_button")
+                            ) {
+                                Text("Apply")
+                            }
+                        }
+                    }
+
+                    if (referredUsers.isNotEmpty()) {
+                        Text(
+                            text = "Referred Friends",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        referredUsers.take(5).forEach { friend ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = friend.username,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                    Text(
+                                        text = "Joined ${formatDate(friend.createdAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        // Watch Rewarded Ad (Demo)
+        item {
+            RewardedAdCard(
+                economy = economy,
+                adViewsToday = adViewsToday,
+                isBusy = isBusy,
+                onClaimRewardedAd = onClaimRewardedAd
+            )
+        }
+
+        // Simulated Point Top-Up Packs
+        item {
+            PointTopUpPacksCard(
+                topUps = topUps,
+                isBusy = isBusy,
+                onRequestTopUp = onRequestTopUp
+            )
         }
 
         // Customer Support Ticket Form
@@ -269,7 +393,7 @@ fun ProfileScreen(
                         Text("Customer Support", style = MaterialTheme.typography.titleLarge)
                     }
                     Text(
-                        text = "Send a message directly to the Admin Panel ticket queue.",
+                        text = "Send a message directly to our support team.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -327,7 +451,7 @@ fun ProfileScreen(
                 EmptyStateCard(
                     icon = Icons.Rounded.SupportAgent,
                     title = "No support tickets",
-                    subtitle = "Submit a message above and track replies from Admin right here."
+                    subtitle = "Submit a message above and track support replies right here."
                 )
             }
         } else {
@@ -373,7 +497,7 @@ fun ProfileScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Admin reply: ${ticket.adminReply}",
+                                    text = "Support reply: ${ticket.adminReply}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(10.dp)
@@ -403,6 +527,32 @@ fun ProfileScreen(
                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Log Out", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            }
+
+            // Subtle version footer (5 quick taps open the Owner Portal)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        val now = System.currentTimeMillis()
+                        versionTapCount = if (now - lastVersionTapMs < 1500L) versionTapCount + 1 else 1
+                        lastVersionTapMs = now
+                        if (versionTapCount >= 5) {
+                            versionTapCount = 0
+                            onOpenAdminPortal()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "SpinEarn • v1.0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
             }
         }
     }

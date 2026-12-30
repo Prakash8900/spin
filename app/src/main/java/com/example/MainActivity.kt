@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Casino
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwitchAccount
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +58,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -71,7 +74,9 @@ import com.example.ui.SpinEarnViewModel
 import com.example.ui.UserTab
 import com.example.ui.components.FeedbackToastOverlay
 import com.example.ui.formatPoints
+import com.example.ui.games.CasinoGameActions
 import com.example.ui.screens.AdminAuthScreen
+import com.example.ui.screens.AdminGamesScreen
 import com.example.ui.screens.AdminOverviewScreen
 import com.example.ui.screens.AdminPayoutsScreen
 import com.example.ui.screens.AdminTicketsScreen
@@ -104,7 +109,7 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
     val appMode by vm.appMode.collectAsStateWithLifecycle()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val selectedUserTab by vm.selectedUserTab.collectAsStateWithLifecycle()
-    val selectedGameMode by vm.selectedGameMode.collectAsStateWithLifecycle()
+    val selectedGameId by vm.selectedGameId.collectAsStateWithLifecycle()
     val userActivities by vm.userActivities.collectAsStateWithLifecycle()
     val userWithdrawals by vm.userWithdrawals.collectAsStateWithLifecycle()
     val userTickets by vm.userTickets.collectAsStateWithLifecycle()
@@ -121,6 +126,16 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
     val openTicketCount by vm.openTicketCount.collectAsStateWithLifecycle()
     val allTickets by vm.allTickets.collectAsStateWithLifecycle()
     val inspectedActivities by vm.inspectedUserActivities.collectAsStateWithLifecycle()
+
+    val gameConfigsList by vm.gameConfigsList.collectAsStateWithLifecycle()
+    val gameConfigsMap by vm.gameConfigsMap.collectAsStateWithLifecycle()
+    val economySettings by vm.economySettings.collectAsStateWithLifecycle()
+    val referredUsers by vm.referredUsers.collectAsStateWithLifecycle()
+    val referralBonusEarned by vm.referralBonusEarned.collectAsStateWithLifecycle()
+    val adViewsToday by vm.adViewsToday.collectAsStateWithLifecycle()
+    val userTopUps by vm.userTopUps.collectAsStateWithLifecycle()
+    val allTopUps by vm.allTopUps.collectAsStateWithLifecycle()
+    val pendingTopUpCount by vm.pendingTopUpCount.collectAsStateWithLifecycle()
 
     val feedback by vm.feedback.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
@@ -140,8 +155,19 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
     BackHandler(enabled = appMode == AppMode.ADMIN_PORTAL && selectedAdminTab == AdminTab.OVERVIEW) {
         vm.openUserApp()
     }
-    BackHandler(enabled = appMode == AppMode.USER_APP && currentUser != null && selectedUserTab != UserTab.HOME) {
+    BackHandler(enabled = appMode == AppMode.USER_APP && currentUser != null && selectedUserTab == UserTab.GAMES && selectedGameId != null) {
+        vm.openGameById(null)
+    }
+    BackHandler(enabled = appMode == AppMode.USER_APP && currentUser != null && selectedUserTab != UserTab.HOME && !(selectedUserTab == UserTab.GAMES && selectedGameId != null)) {
         vm.selectUserTab(UserTab.HOME)
+    }
+
+    val casinoActions = remember(vm) {
+        CasinoGameActions(
+            startWager = vm::startWager,
+            creditWin = vm::creditGameWin,
+            settleInstant = vm::settleInstantGame
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -210,12 +236,13 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
                                     val selected = selectedAdminTab == tab
                                     val icon = when (tab) {
                                         AdminTab.OVERVIEW -> if (selected) Icons.Rounded.Dashboard else Icons.Outlined.Dashboard
+                                        AdminTab.GAMES -> if (selected) Icons.Rounded.Tune else Icons.Outlined.Tune
                                         AdminTab.PAYOUTS -> if (selected) Icons.Rounded.Payments else Icons.Outlined.Payments
                                         AdminTab.USERS -> if (selected) Icons.Rounded.Group else Icons.Outlined.Group
                                         AdminTab.TICKETS -> if (selected) Icons.Rounded.SupportAgent else Icons.Outlined.SupportAgent
                                     }
                                     val badgeCount = when (tab) {
-                                        AdminTab.PAYOUTS -> pendingWithdrawalCount
+                                        AdminTab.PAYOUTS -> pendingWithdrawalCount + pendingTopUpCount
                                         AdminTab.TICKETS -> openTicketCount
                                         else -> 0
                                     }
@@ -242,16 +269,29 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
                             AdminTab.OVERVIEW -> AdminOverviewScreen(
                                 totalUsers = totalUsers,
                                 pendingWithdrawals = pendingWithdrawalCount,
+                                pendingTopUps = pendingTopUpCount,
                                 totalPoints = totalPoints,
                                 openTickets = openTicketCount,
+                                economy = economySettings,
                                 recentPending = allWithdrawals.filter { it.status == WithdrawalStatus.PENDING },
                                 onGoToTab = vm::selectAdminTab,
                                 onProcessWithdrawal = vm::processWithdrawal,
                                 modifier = Modifier.padding(innerPadding)
                             )
+                            AdminTab.GAMES -> AdminGamesScreen(
+                                gameConfigs = gameConfigsList,
+                                economy = economySettings,
+                                totalUserPoints = totalPoints,
+                                isBusy = isBusy,
+                                onUpdateGameConfig = vm::updateGameConfig,
+                                onUpdateEconomySettings = vm::updateEconomySettings,
+                                modifier = Modifier.padding(innerPadding)
+                            )
                             AdminTab.PAYOUTS -> AdminPayoutsScreen(
                                 withdrawals = allWithdrawals,
+                                topUps = allTopUps,
                                 onProcessWithdrawal = vm::processWithdrawal,
+                                onProcessTopUp = vm::processTopUpRequest,
                                 modifier = Modifier.padding(innerPadding)
                             )
                             AdminTab.USERS -> AdminUsersScreen(
@@ -305,7 +345,7 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
                                         color = extras.goldContainer,
                                         onClick = { vm.selectUserTab(UserTab.REDEEM) },
                                         modifier = Modifier
-                                            .padding(end = 6.dp)
+                                            .padding(end = 12.dp)
                                             .testTag("topbar_balance_chip")
                                     ) {
                                         Row(
@@ -325,16 +365,6 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
                                                 color = extras.onGoldContainer
                                             )
                                         }
-                                    }
-                                    IconButton(
-                                        onClick = vm::openAdminPortal,
-                                        modifier = Modifier.testTag("topbar_admin_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AdminPanelSettings,
-                                            contentDescription = "Open Admin Panel",
-                                            tint = extras.plum
-                                        )
                                     }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
@@ -368,21 +398,29 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
                             UserTab.HOME -> UserHomeScreen(
                                 user = user,
                                 recentActivities = userActivities,
+                                economy = economySettings,
                                 canClaimBonus = vm.canClaimDailyBonus(user),
                                 isBusy = isBusy,
                                 onClaimDailyBonus = vm::claimDailyBonus,
                                 onOpenGame = vm::openGame,
+                                onOpenGameById = vm::openGameById,
+                                onOpenAllGames = {
+                                    vm.openGameById(null)
+                                    vm.selectUserTab(UserTab.GAMES)
+                                },
                                 onOpenRefer = { vm.selectUserTab(UserTab.PROFILE) },
                                 onViewAllHistory = { vm.selectUserTab(UserTab.HISTORY) },
                                 modifier = Modifier.padding(innerPadding)
                             )
                             UserTab.GAMES -> GamesScreen(
                                 user = user,
-                                selectedGame = selectedGameMode,
-                                onSelectGame = { vm.openGame(it) },
+                                selectedGameId = selectedGameId,
+                                gameConfigs = gameConfigsMap,
+                                onSelectGameId = vm::openGameById,
                                 onSpinWheel = vm::spinWheel,
                                 onPlaySlots = vm::playSlots,
                                 onScratchCard = vm::scratchCard,
+                                casinoActions = casinoActions,
                                 modifier = Modifier.padding(innerPadding)
                             )
                             UserTab.REDEEM -> RedeemScreen(
@@ -399,7 +437,15 @@ fun SpinEarnRootApp(vm: SpinEarnViewModel = viewModel()) {
                             UserTab.PROFILE -> ProfileScreen(
                                 user = user,
                                 tickets = userTickets,
+                                economy = economySettings,
+                                referredUsers = referredUsers,
+                                referralBonusEarned = referralBonusEarned,
+                                adViewsToday = adViewsToday,
+                                topUps = userTopUps,
                                 isBusy = isBusy,
+                                onApplyReferralCode = vm::applyLateReferralCode,
+                                onClaimRewardedAd = vm::claimRewardedAd,
+                                onRequestTopUp = vm::requestPointTopUp,
                                 onChangePassword = vm::changePassword,
                                 onSubmitTicket = vm::submitSupportTicket,
                                 onOpenAdminPortal = vm::openAdminPortal,

@@ -136,4 +136,101 @@ interface SpinEarnDao {
 
     @Query("DELETE FROM app_config WHERE config_key = :key")
     suspend fun deleteConfig(key: String)
+
+    // --- Referral Queries ---
+    @Query("SELECT * FROM users WHERE LOWER(referred_by) = LOWER(:username) ORDER BY created_at DESC")
+    fun observeReferredUsers(username: String): Flow<List<UserEntity>>
+
+    @Query("SELECT COALESCE(SUM(points_change), 0) FROM activity_log WHERE user_id = :userId AND activity_type = 'referral'")
+    fun observeReferralBonusEarned(userId: Long): Flow<Long>
+
+    @Query("SELECT COUNT(*) FROM activity_log WHERE user_id = :userId AND activity_type = 'ad_reward' AND timestamp >= :sinceMs")
+    suspend fun countAdRewardsSince(userId: Long, sinceMs: Long): Int
+
+    @Query("SELECT COUNT(*) FROM activity_log WHERE user_id = :userId AND activity_type = 'ad_reward' AND timestamp >= :sinceMs")
+    fun observeAdRewardsSince(userId: Long, sinceMs: Long): Flow<Int>
+
+    // --- Game Configs (Admin Controls for All 18 Games) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGameConfigIgnore(config: GameConfigEntity)
+
+    @Update
+    suspend fun updateGameConfig(config: GameConfigEntity)
+
+    @Query("SELECT * FROM game_configs WHERE game_id = :gameId LIMIT 1")
+    suspend fun getGameConfig(gameId: String): GameConfigEntity?
+
+    @Query("SELECT * FROM game_configs ORDER BY title ASC")
+    fun observeAllGameConfigs(): Flow<List<GameConfigEntity>>
+
+    @Query(
+        "UPDATE game_configs SET total_bets_count = total_bets_count + 1, total_wagered = total_wagered + :wager WHERE game_id = :gameId"
+    )
+    suspend fun recordGameWagerStat(gameId: String, wager: Long)
+
+    @Query(
+        "UPDATE game_configs SET total_paid_out = total_paid_out + :payout WHERE game_id = :gameId"
+    )
+    suspend fun recordGamePayoutStat(gameId: String, payout: Long)
+
+    // --- Economy Settings & Owner Revenue Ledger ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEconomySettingsIgnore(settings: EconomySettingsEntity)
+
+    @Update
+    suspend fun updateEconomySettings(settings: EconomySettingsEntity)
+
+    @Query("SELECT * FROM economy_settings WHERE id = 1 LIMIT 1")
+    suspend fun getEconomySettings(): EconomySettingsEntity?
+
+    @Query("SELECT * FROM economy_settings WHERE id = 1 LIMIT 1")
+    fun observeEconomySettings(): Flow<EconomySettingsEntity?>
+
+    @Query(
+        "UPDATE economy_settings SET total_game_wagered_pts = total_game_wagered_pts + :wager WHERE id = 1"
+    )
+    suspend fun addEconomyWager(wager: Long)
+
+    @Query(
+        "UPDATE economy_settings SET total_game_paid_pts = total_game_paid_pts + :payout WHERE id = 1"
+    )
+    suspend fun addEconomyPayout(payout: Long)
+
+    @Query(
+        "UPDATE economy_settings SET total_ad_views = total_ad_views + 1, total_ad_revenue_inr = total_ad_revenue_inr + :revInr WHERE id = 1"
+    )
+    suspend fun addEconomyAdView(revInr: Double)
+
+    @Query(
+        "UPDATE economy_settings SET total_topup_revenue_inr = total_topup_revenue_inr + :revInr WHERE id = 1"
+    )
+    suspend fun addEconomyTopUpRevenue(revInr: Double)
+
+    // --- Top-Up Requests (Point Packs) ---
+    @Insert
+    suspend fun insertTopUpRequest(request: TopUpRequestEntity): Long
+
+    @Query("SELECT * FROM topup_requests WHERE topup_id = :id LIMIT 1")
+    suspend fun getTopUpById(id: Long): TopUpRequestEntity?
+
+    @Query("SELECT * FROM topup_requests WHERE user_id = :userId ORDER BY created_at DESC")
+    fun observeUserTopUps(userId: Long): Flow<List<TopUpRequestEntity>>
+
+    @Query(
+        """
+        SELECT t.topup_id, t.user_id, u.username, t.pack_name, t.points_amount,
+               t.price_inr, t.payment_ref, t.status, t.created_at
+        FROM topup_requests t
+        INNER JOIN users u ON t.user_id = u.user_id
+        ORDER BY CASE WHEN t.status = 'pending' THEN 0 ELSE 1 END, t.created_at DESC
+        """
+    )
+    fun observeAllTopUpsWithUsers(): Flow<List<TopUpWithUser>>
+
+    @Query("SELECT COUNT(*) FROM topup_requests WHERE status = 'pending'")
+    fun observePendingTopUpCount(): Flow<Int>
+
+    @Query("UPDATE topup_requests SET status = :status, processed_at = :processedAt WHERE topup_id = :id AND status = 'pending'")
+    suspend fun updateTopUpStatusIfPending(id: Long, status: String, processedAt: Long): Int
 }
+

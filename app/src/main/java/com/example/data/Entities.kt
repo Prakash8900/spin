@@ -188,4 +188,110 @@ object ActivityType {
     const val WITHDRAWAL_APPROVED = "withdrawal_approved"
     const val WITHDRAWAL_REJECTED = "withdrawal_rejected"
     const val ADMIN_UPDATE = "admin_update"
+    const val CASINO_WIN = "casino_win"
+    const val CASINO_LOSS = "casino_loss"
+    const val AD_REWARD = "ad_reward"
+    const val TOPUP_CREDIT = "topup_credit"
 }
+
+@Entity(tableName = "game_configs")
+data class GameConfigEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "game_id")
+    val gameId: String, // Matches GameId.name
+    val title: String,
+    val enabled: Boolean = true,
+    @ColumnInfo(name = "min_bet")
+    val minBet: Long = 10L,
+    @ColumnInfo(name = "max_bet")
+    val maxBet: Long = 500L,
+    @ColumnInfo(name = "house_edge_pct")
+    val houseEdgePct: Double = 12.0, // Transparent sustainable platform margin (0..30%)
+    @ColumnInfo(name = "total_bets_count")
+    val totalBetsCount: Long = 0L,
+    @ColumnInfo(name = "total_wagered")
+    val totalWagered: Long = 0L,
+    @ColumnInfo(name = "total_paid_out")
+    val totalPaidOut: Long = 0L
+) {
+    val ownerProfitPts: Long get() = totalWagered - totalPaidOut
+    val payoutMultiplierScale: Double get() = ((100.0 - houseEdgePct) / 100.0).coerceIn(0.60, 1.0)
+}
+
+@Entity(tableName = "economy_settings")
+data class EconomySettingsEntity(
+    @PrimaryKey
+    val id: Int = 1,
+    @ColumnInfo(name = "referral_bonus_pts")
+    val referralBonusPts: Long = 50L,
+    @ColumnInfo(name = "daily_bonus_pts")
+    val dailyBonusPts: Long = 25L,
+    @ColumnInfo(name = "ad_reward_pts")
+    val adRewardPts: Long = 15L,
+    @ColumnInfo(name = "ad_owner_revenue_inr")
+    val adOwnerRevenueInr: Double = 0.50, // Simulated eCPM per rewarded ad view
+    @ColumnInfo(name = "daily_ad_limit")
+    val dailyAdLimit: Int = 10,
+    @ColumnInfo(name = "total_ad_views")
+    val totalAdViews: Long = 0L,
+    @ColumnInfo(name = "total_ad_revenue_inr")
+    val totalAdRevenueInr: Double = 0.0,
+    @ColumnInfo(name = "total_topup_revenue_inr")
+    val totalTopUpRevenueInr: Double = 0.0,
+    @ColumnInfo(name = "total_game_wagered_pts")
+    val totalGameWageredPts: Long = 0L,
+    @ColumnInfo(name = "total_game_paid_pts")
+    val totalGamePaidPts: Long = 0L
+)
+
+@Entity(
+    tableName = "topup_requests",
+    foreignKeys = [
+        ForeignKey(
+            entity = UserEntity::class,
+            parentColumns = ["user_id"],
+            childColumns = ["user_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["user_id"])]
+)
+data class TopUpRequestEntity(
+    @PrimaryKey(autoGenerate = true)
+    @ColumnInfo(name = "topup_id")
+    val topUpId: Long = 0,
+    @ColumnInfo(name = "user_id")
+    val userId: Long,
+    @ColumnInfo(name = "pack_name")
+    val packName: String,
+    @ColumnInfo(name = "points_amount")
+    val pointsAmount: Long,
+    @ColumnInfo(name = "price_inr")
+    val priceInr: Double,
+    @ColumnInfo(name = "payment_ref")
+    val paymentRef: String,
+    val status: String = TopUpStatus.PENDING,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "processed_at")
+    val processedAt: Long? = null
+)
+
+data class TopUpWithUser(
+    @ColumnInfo(name = "topup_id") val topUpId: Long,
+    @ColumnInfo(name = "user_id") val userId: Long,
+    val username: String,
+    @ColumnInfo(name = "pack_name") val packName: String,
+    @ColumnInfo(name = "points_amount") val pointsAmount: Long,
+    @ColumnInfo(name = "price_inr") val priceInr: Double,
+    @ColumnInfo(name = "payment_ref") val paymentRef: String,
+    val status: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long
+)
+
+object TopUpStatus {
+    const val PENDING = "pending"
+    const val APPROVED = "approved"
+    const val REJECTED = "rejected"
+}
+

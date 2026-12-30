@@ -9,10 +9,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,26 +23,34 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,6 +59,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,16 +82,36 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.GameConfigEntity
 import com.example.data.GameRules
 import com.example.data.RepoResult
 import com.example.data.ScratchOutcome
 import com.example.data.SlotOutcome
 import com.example.data.SpinOutcome
 import com.example.data.UserEntity
-import com.example.ui.GameMode
+import com.example.ui.GameCategory
+import com.example.ui.GameId
+import java.util.Locale
 import com.example.ui.formatPoints
+import com.example.ui.games.AndarBaharGame
+import com.example.ui.games.BlackjackGame
+import com.example.ui.games.CasinoGameActions
+import com.example.ui.games.CoinFlipGame
+import com.example.ui.games.ColorPredictionGame
+import com.example.ui.games.CrashAviatorGame
+import com.example.ui.games.DiceRollGame
+import com.example.ui.games.DragonTigerGame
+import com.example.ui.games.HiLoGame
+import com.example.ui.games.KenoGame
+import com.example.ui.games.LimboGame
+import com.example.ui.games.MinesGame
+import com.example.ui.games.PlinkoGame
+import com.example.ui.games.RouletteGame
+import com.example.ui.games.SevenUpDownGame
+import com.example.ui.games.TowerClimbGame
 import com.example.ui.theme.SpinEarnTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,45 +123,359 @@ import kotlin.random.Random
 @Composable
 fun GamesScreen(
     user: UserEntity,
-    selectedGame: GameMode,
-    onSelectGame: (GameMode) -> Unit,
+    selectedGameId: GameId?,
+    gameConfigs: Map<String, GameConfigEntity>,
+    onSelectGameId: (GameId?) -> Unit,
     onSpinWheel: ((RepoResult<SpinOutcome>) -> Unit) -> Unit,
     onPlaySlots: ((RepoResult<SlotOutcome>) -> Unit) -> Unit,
     onScratchCard: ((RepoResult<ScratchOutcome>) -> Unit) -> Unit,
+    casinoActions: CasinoGameActions,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            GameMode.entries.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    selected = selectedGame == mode,
-                    onClick = { onSelectGame(mode) },
-                    shape = SegmentedButtonDefaults.itemShape(index, GameMode.entries.size),
-                    modifier = Modifier.testTag("game_tab_${mode.name.lowercase()}")
+    AnimatedContent(
+        targetState = selectedGameId,
+        label = "games_hub_router",
+        modifier = modifier.fillMaxSize()
+    ) { activeGame ->
+        if (activeGame == null) {
+            GamesArcadeHub(
+                gameConfigs = gameConfigs,
+                onLaunchGame = { onSelectGameId(it) }
+            )
+        } else {
+            val activeConfig = gameConfigs[activeGame.name]
+            val isEnabled = activeConfig?.enabled ?: true
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(mode.label, maxLines = 1)
+                    TextButton(
+                        onClick = { onSelectGameId(null) },
+                        modifier = Modifier.testTag("back_to_games_hub_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to all games",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("All 18 Games")
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "${formatPoints(user.points)} pts",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (activeConfig != null && activeGame != GameId.SPIN_WHEEL &&
+                    activeGame != GameId.SLOT_MACHINE && activeGame != GameId.SCRATCH_CARD
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Bet range: ${activeConfig.minBet}–${activeConfig.maxBet} pts",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Simulated points",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (!isEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = SpinEarnTokens.extras.dangerContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = SpinEarnTokens.extras.danger,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Text(
+                                text = "${activeGame.title} Unavailable",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "This game is under maintenance right now. Please try another game from the arcade.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            OutlinedButton(onClick = { onSelectGameId(null) }) {
+                                Text("Back to Arcade")
+                            }
+                        }
+                    }
+                } else {
+                    when (activeGame) {
+                        GameId.SPIN_WHEEL -> SpinWheelGameView(user = user, onSpinWheel = onSpinWheel)
+                        GameId.SLOT_MACHINE -> SlotMachineGameView(user = user, onPlaySlots = onPlaySlots)
+                        GameId.SCRATCH_CARD -> ScratchCardGameView(user = user, onScratchCard = onScratchCard)
+                        GameId.CRASH -> CrashAviatorGame(user = user, actions = casinoActions)
+                        GameId.MINES -> MinesGame(user = user, actions = casinoActions)
+                        GameId.PLINKO -> PlinkoGame(user = user, actions = casinoActions)
+                        GameId.DICE_ROLL -> DiceRollGame(user = user, actions = casinoActions)
+                        GameId.COIN_FLIP -> CoinFlipGame(user = user, actions = casinoActions)
+                        GameId.HI_LO -> HiLoGame(user = user, actions = casinoActions)
+                        GameId.BLACKJACK -> BlackjackGame(user = user, actions = casinoActions)
+                        GameId.ROULETTE -> RouletteGame(user = user, actions = casinoActions)
+                        GameId.DRAGON_TIGER -> DragonTigerGame(user = user, actions = casinoActions)
+                        GameId.ANDAR_BAHAR -> AndarBaharGame(user = user, actions = casinoActions)
+                        GameId.SEVEN_UP_DOWN -> SevenUpDownGame(user = user, actions = casinoActions)
+                        GameId.KENO -> KenoGame(user = user, actions = casinoActions)
+                        GameId.TOWER -> TowerClimbGame(user = user, actions = casinoActions)
+                        GameId.COLOR_PREDICTION -> ColorPredictionGame(user = user, actions = casinoActions)
+                        GameId.LIMBO -> LimboGame(user = user, actions = casinoActions)
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GamesArcadeHub(
+    gameConfigs: Map<String, GameConfigEntity>,
+    onLaunchGame: (GameId) -> Unit
+) {
+    var selectedCategory by rememberSaveable { mutableStateOf(GameCategory.ALL) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    val games = remember(selectedCategory, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        GameId.entries.filter { game ->
+            val catOk = selectedCategory == GameCategory.ALL || game.category == selectedCategory
+            val qOk = q.isEmpty() ||
+                game.title.lowercase().contains(q) ||
+                game.subtitle.lowercase().contains(q)
+            catOk && qOk
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Casino Arcade",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        text = "${GameId.entries.size} playable games • Simulated points only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = SpinEarnTokens.extras.goldContainer
+                ) {
+                    Text(
+                        text = "18 GAMES",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = SpinEarnTokens.extras.onGoldContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search Aviator, Mines, Roulette...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("games_search_input")
+            )
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(GameCategory.entries) { category ->
+                FilterChip(
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
+                    label = { Text(category.label) },
+                    modifier = Modifier.testTag("game_cat_${category.name.lowercase()}")
+                )
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(games, key = { it.name }) { game ->
+                val cfg = gameConfigs[game.name]
+                val isEnabled = cfg?.enabled ?: true
+                val accent = if (isEnabled) Color(game.accentHex) else MaterialTheme.colorScheme.outline
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isEnabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    tonalElevation = if (isEnabled) 1.dp else 0.dp,
+                    shadowElevation = if (isEnabled) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onLaunchGame(game) }
+                        .testTag("game_card_${game.name.lowercase()}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(accent, accent.copy(alpha = 0.72f))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isEnabled) game.icon else Icons.Rounded.Lock,
+                                    contentDescription = game.title,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
+                            if (!isEnabled) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = SpinEarnTokens.extras.dangerContainer
+                                ) {
+                                    Text(
+                                        text = "OFF",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = SpinEarnTokens.extras.danger,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else if (game.isHot) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFFFFE4E6)
+                                ) {
+                                    Text(
+                                        text = "HOT",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFE11D48),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = game.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isEnabled) game.subtitle else "Under maintenance",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = accent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = game.badge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = if (isEnabled) Icons.Rounded.PlayArrow else Icons.Rounded.Lock,
+                                contentDescription = if (isEnabled) "Play ${game.title}" else "${game.title} disabled",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
-
-        AnimatedContent(targetState = selectedGame, label = "game_mode_switch") { mode ->
-            when (mode) {
-                GameMode.SPIN -> SpinWheelGameView(user = user, onSpinWheel = onSpinWheel)
-                GameMode.SLOTS -> SlotMachineGameView(user = user, onPlaySlots = onPlaySlots)
-                GameMode.SCRATCH -> ScratchCardGameView(user = user, onScratchCard = onScratchCard)
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
+
 
 @Composable
 private fun SpinWheelGameView(

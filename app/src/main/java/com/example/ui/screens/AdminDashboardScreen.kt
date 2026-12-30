@@ -55,8 +55,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.ActivityLogEntity
+import com.example.data.EconomySettingsEntity
 import com.example.data.SupportTicketWithUser
 import com.example.data.TicketStatus
+import com.example.data.TopUpWithUser
 import com.example.data.UserEntity
 import com.example.data.WithdrawalStatus
 import com.example.data.WithdrawalWithUser
@@ -75,8 +77,10 @@ import com.example.ui.theme.SpinEarnTokens
 fun AdminOverviewScreen(
     totalUsers: Int,
     pendingWithdrawals: Int,
+    pendingTopUps: Int,
     totalPoints: Long,
     openTickets: Int,
+    economy: EconomySettingsEntity,
     recentPending: List<WithdrawalWithUser>,
     onGoToTab: (AdminTab) -> Unit,
     onProcessWithdrawal: (id: Long, approve: Boolean, reason: String) -> Unit,
@@ -90,6 +94,13 @@ fun AdminOverviewScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            OwnerVsUserEarningsCard(
+                economy = economy,
+                totalUserPoints = totalPoints
+            )
+        }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -106,6 +117,7 @@ fun AdminOverviewScreen(
                     StatTile(
                         label = "PENDING PAYOUTS",
                         value = "$pendingWithdrawals",
+                        subtitle = if (pendingTopUps > 0) "+$pendingTopUps top-ups" else "withdrawals",
                         icon = Icons.Rounded.PendingActions,
                         accent = extras.gold,
                         modifier = Modifier
@@ -120,7 +132,10 @@ fun AdminOverviewScreen(
                         value = formatPoints(totalPoints),
                         icon = Icons.Rounded.MonetizationOn,
                         accent = extras.success,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onGoToTab(AdminTab.GAMES) }
                     )
                     StatTile(
                         label = "OPEN TICKETS",
@@ -183,21 +198,50 @@ fun AdminOverviewScreen(
 @Composable
 fun AdminPayoutsScreen(
     withdrawals: List<WithdrawalWithUser>,
+    topUps: List<TopUpWithUser>,
     onProcessWithdrawal: (id: Long, approve: Boolean, reason: String) -> Unit,
+    onProcessTopUp: (id: Long, approve: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var section by rememberSaveable { mutableStateOf("withdrawals") }
     var statusFilter by rememberSaveable { mutableStateOf("pending") }
     var rejectTarget by remember { mutableStateOf<WithdrawalWithUser?>(null) }
 
-    val filtered = remember(withdrawals, statusFilter) {
+    val filteredWithdrawals = remember(withdrawals, statusFilter) {
         if (statusFilter == "all") withdrawals else withdrawals.filter { it.status == statusFilter }
     }
+    val filteredTopUps = remember(topUps, statusFilter) {
+        if (statusFilter == "all") topUps else topUps.filter { it.status == statusFilter }
+    }
+
+    val pendingW = remember(withdrawals) { withdrawals.count { it.status == WithdrawalStatus.PENDING } }
+    val pendingT = remember(topUps) { topUps.count { it.status == "pending" } }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = section == "withdrawals",
+                onClick = { section = "withdrawals" },
+                label = { Text("Withdrawals ($pendingW)") },
+                modifier = Modifier.testTag("admin_section_withdrawals")
+            )
+            FilterChip(
+                selected = section == "topups",
+                onClick = { section = "topups" },
+                label = { Text("Top-Ups ($pendingT)") },
+                modifier = Modifier.testTag("admin_section_topups")
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("pending" to "Pending", "approved" to "Approved", "rejected" to "Rejected", "all" to "All")
@@ -216,21 +260,41 @@ fun AdminPayoutsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (filtered.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.Payments,
-                        title = "No $statusFilter payouts",
-                        subtitle = "Withdrawal requests submitted by users will appear here."
-                    )
+            if (section == "withdrawals") {
+                if (filteredWithdrawals.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Payments,
+                            title = "No $statusFilter payouts",
+                            subtitle = "Withdrawal requests submitted by users will appear here."
+                        )
+                    }
+                } else {
+                    items(filteredWithdrawals, key = { it.withdrawalId }) { req ->
+                        AdminWithdrawalCard(
+                            req = req,
+                            onApprove = { onProcessWithdrawal(req.withdrawalId, true, "Approved by admin.") },
+                            onRejectClick = { rejectTarget = req }
+                        )
+                    }
                 }
             } else {
-                items(filtered, key = { it.withdrawalId }) { req ->
-                    AdminWithdrawalCard(
-                        req = req,
-                        onApprove = { onProcessWithdrawal(req.withdrawalId, true, "Approved by admin.") },
-                        onRejectClick = { rejectTarget = req }
-                    )
+                if (filteredTopUps.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Payments,
+                            title = "No $statusFilter top-ups",
+                            subtitle = "Simulated point pack top-up requests will appear here for approval."
+                        )
+                    }
+                } else {
+                    items(filteredTopUps, key = { it.topUpId }) { req ->
+                        AdminTopUpCard(
+                            req = req,
+                            onApprove = { onProcessTopUp(req.topUpId, true) },
+                            onReject = { onProcessTopUp(req.topUpId, false) }
+                        )
+                    }
                 }
             }
         }

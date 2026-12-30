@@ -173,13 +173,16 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 val passwordHash = PasswordHasher.hash(password)
                 val now = System.currentTimeMillis()
 
+                val econ = dao.getEconomySettings() ?: EconomySettingsEntity()
+                val refBonus = econ.referralBonusPts
+
                 var initialPoints = 0L
                 val referrer = if (referralCode.isNotEmpty()) {
                     dao.findUserByReferralCode(referralCode)
                 } else null
 
                 if (referrer != null) {
-                    initialPoints = GameRules.REFERRAL_BONUS_POINTS
+                    initialPoints = refBonus
                 }
 
                 val userId = dao.insertUser(
@@ -201,7 +204,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 if (referrer != null) {
                     dao.updateUser(
                         referrer.copy(
-                            points = referrer.points + GameRules.REFERRAL_BONUS_POINTS,
+                            points = referrer.points + refBonus,
                             updatedAt = now
                         )
                     )
@@ -210,7 +213,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                             userId = referrer.userId,
                             activityType = ActivityType.REFERRAL,
                             description = "Referral bonus for new user: $username",
-                            pointsChange = GameRules.REFERRAL_BONUS_POINTS,
+                            pointsChange = refBonus,
                             timestamp = now
                         )
                     )
@@ -219,7 +222,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                             userId = userId,
                             activityType = ActivityType.REFERRAL,
                             description = "Bonus for using referral code from ${referrer.username}",
-                            pointsChange = GameRules.REFERRAL_BONUS_POINTS,
+                            pointsChange = refBonus,
                             timestamp = now
                         )
                     )
@@ -228,7 +231,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 dao.putConfig(AppConfigEntity(KEY_SESSION_USER_ID, userId.toString()))
                 val created = dao.getUserById(userId)!!
                 val msg = if (referrer != null) {
-                    "Welcome $username! You earned ${GameRules.REFERRAL_BONUS_POINTS} referral bonus points."
+                    "Welcome $username! You earned $refBonus referral bonus points."
                 } else {
                     "Account created! Welcome to SpinEarn."
                 }
@@ -332,16 +335,23 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
     // --- Mini-Games & Daily Bonus ---
     suspend fun spinWheel(userId: Long): RepoResult<SpinOutcome> {
         return db.withTransaction {
+            val config = dao.getGameConfig(com.example.ui.GameId.SPIN_WHEEL.name)
+            if (config != null && !config.enabled) {
+                return@withTransaction RepoResult.Error("Spin Wheel is currently under maintenance.")
+            }
             val user = dao.getUserById(userId)
                 ?: return@withTransaction RepoResult.Error("User not found.")
             if (user.spinsLeft <= 0) {
-                return@withTransaction RepoResult.Error("No spins left! Ask admin for a refill or check back later.")
+                return@withTransaction RepoResult.Error("No spins left right now! Please check back later.")
             }
             val segments = GameRules.wheelSegments
             val winningIndex = random.nextInt(segments.size)
             val segment = segments[winningIndex]
+            val scaledPrize = if (config != null && segment.prize > 0L) {
+                kotlin.math.floor(segment.prize * config.payoutMultiplierScale).toLong().coerceAtLeast(1L)
+            } else segment.prize
             val newSpins = user.spinsLeft - 1
-            val newPoints = (user.points + segment.prize).coerceAtLeast(0L)
+            val newPoints = (user.points + scaledPrize).coerceAtLeast(0L)
             val now = System.currentTimeMillis()
 
             dao.updateUser(
@@ -352,22 +362,28 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                     updatedAt = now
                 )
             )
+            dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+            dao.addEconomyPayout(scaledPrize)
+            if (config != null) {
+                dao.recordGameWagerStat(config.gameId, 0L)
+                dao.recordGamePayoutStat(config.gameId, scaledPrize)
+            }
             dao.insertActivity(
                 ActivityLogEntity(
                     userId = userId,
                     activityType = ActivityType.SPIN_WIN,
-                    description = "Won ${segment.prize} points from Spin Wheel",
-                    pointsChange = segment.prize,
+                    description = "Won $scaledPrize points from Spin Wheel",
+                    pointsChange = scaledPrize,
                     timestamp = now
                 )
             )
             RepoResult.Success(
                 SpinOutcome(
                     winningIndex = winningIndex,
-                    prizeWon = segment.prize,
+                    prizeWon = scaledPrize,
                     newPoints = newPoints,
                     spinsLeft = newSpins,
-                    message = "You won ${segment.prize} points!"
+                    message = "You won $scaledPrize points!"
                 )
             )
         }
@@ -375,6 +391,10 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
 
     suspend fun playSlots(userId: Long): RepoResult<SlotOutcome> {
         return db.withTransaction {
+            val config = dao.getGameConfig(com.example.ui.GameId.SLOT_MACHINE.name)
+            if (config != null && !config.enabled) {
+                return@withTransaction RepoResult.Error("Slot Machine is currently under maintenance.")
+            }
             val user = dao.getUserById(userId)
                 ?: return@withTransaction RepoResult.Error("User not found.")
             if (user.slotsTokens < 1) {
@@ -394,7 +414,10 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 cherryCount == 2 -> 2L
                 else -> 0L
             }
-            val winPoints = multiplier * 5L
+            val rawWin = multiplier * 5L
+            val winPoints = if (config != null && rawWin > 0L) {
+                kotlin.math.floor(rawWin * config.payoutMultiplierScale).toLong().coerceAtLeast(1L)
+            } else rawWin
             val newTokens = user.slotsTokens - 1
             val newPoints = user.points + winPoints
             val now = System.currentTimeMillis()
@@ -406,6 +429,14 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                     updatedAt = now
                 )
             )
+            dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+            if (winPoints > 0L) {
+                dao.addEconomyPayout(winPoints)
+            }
+            if (config != null) {
+                dao.recordGameWagerStat(config.gameId, 0L)
+                if (winPoints > 0L) dao.recordGamePayoutStat(config.gameId, winPoints)
+            }
             val description = if (winPoints > 0) {
                 "Slot win: ${reels.joinToString(" ")} (+$winPoints pts)"
             } else {
@@ -440,13 +471,20 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
 
     suspend fun scratchCard(userId: Long): RepoResult<ScratchOutcome> {
         return db.withTransaction {
+            val config = dao.getGameConfig(com.example.ui.GameId.SCRATCH_CARD.name)
+            if (config != null && !config.enabled) {
+                return@withTransaction RepoResult.Error("Scratch Card is currently under maintenance.")
+            }
             val user = dao.getUserById(userId)
                 ?: return@withTransaction RepoResult.Error("User not found.")
             if (user.scratchCardsLeft <= 0) {
                 return@withTransaction RepoResult.Error("No scratch cards left today!")
             }
 
-            val prize = GameRules.scratchPrizes[random.nextInt(GameRules.scratchPrizes.size)]
+            val rawPrize = GameRules.scratchPrizes[random.nextInt(GameRules.scratchPrizes.size)]
+            val prize = if (config != null && rawPrize > 0L) {
+                kotlin.math.floor(rawPrize * config.payoutMultiplierScale).toLong().coerceAtLeast(1L)
+            } else rawPrize
             val newCardsLeft = user.scratchCardsLeft - 1
             val newPoints = user.points + prize
             val now = System.currentTimeMillis()
@@ -459,6 +497,14 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                     updatedAt = now
                 )
             )
+            dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+            if (prize > 0L) {
+                dao.addEconomyPayout(prize)
+            }
+            if (config != null) {
+                dao.recordGameWagerStat(config.gameId, 0L)
+                if (prize > 0L) dao.recordGamePayoutStat(config.gameId, prize)
+            }
             dao.insertActivity(
                 ActivityLogEntity(
                     userId = userId,
@@ -488,7 +534,9 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
             if (user.lastDailyBonusClaimed != null && user.lastDailyBonusClaimed >= today) {
                 return@withTransaction RepoResult.Error("Daily bonus already claimed today!")
             }
-            val newPoints = user.points + GameRules.DAILY_BONUS_POINTS
+            val econ = dao.getEconomySettings() ?: EconomySettingsEntity()
+            val bonusPts = econ.dailyBonusPts
+            val newPoints = user.points + bonusPts
             val now = System.currentTimeMillis()
             dao.updateUser(
                 user.copy(
@@ -501,12 +549,12 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 ActivityLogEntity(
                     userId = userId,
                     activityType = ActivityType.BONUS_CLAIM,
-                    description = "Claimed Daily Bonus (${GameRules.DAILY_BONUS_POINTS} pts)",
-                    pointsChange = GameRules.DAILY_BONUS_POINTS,
+                    description = "Claimed Daily Bonus ($bonusPts pts)",
+                    pointsChange = bonusPts,
                     timestamp = now
                 )
             )
-            RepoResult.Success(newPoints, "Daily bonus of ${GameRules.DAILY_BONUS_POINTS} points claimed!")
+            RepoResult.Success(newPoints, "Daily bonus of $bonusPts points claimed!")
         }
     }
 
@@ -554,7 +602,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
             )
             RepoResult.Success(
                 newPoints,
-                "Withdrawal request for $amountPoints pts submitted for admin review."
+                "Withdrawal request for $amountPoints pts submitted for review."
             )
         }
     }
@@ -584,7 +632,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 updatedAt = now
             )
         )
-        return RepoResult.Success(Unit, "Support ticket sent! Admin will review it shortly.")
+        return RepoResult.Success(Unit, "Support ticket sent! Our team will review it shortly.")
     }
 
     // --- Admin Actions ---
@@ -716,6 +764,350 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         )
     }
 
+    // --- Seed Defaults for All 18 Games & Economy Settings ---
+    suspend fun ensureDefaultsSeeded(allGames: List<Pair<String, String>>) {
+        dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+        allGames.forEach { (id, title) ->
+            dao.insertGameConfigIgnore(
+                GameConfigEntity(
+                    gameId = id,
+                    title = title,
+                    enabled = true,
+                    minBet = 10L,
+                    maxBet = 500L,
+                    houseEdgePct = 12.0
+                )
+            )
+        }
+    }
+
+    // --- Extra Observers ---
+    fun observeAllGameConfigs(): Flow<List<GameConfigEntity>> = dao.observeAllGameConfigs()
+    fun observeEconomySettings(): Flow<EconomySettingsEntity?> = dao.observeEconomySettings()
+    fun observeReferredUsers(username: String): Flow<List<UserEntity>> = dao.observeReferredUsers(username)
+    fun observeReferralBonusEarned(userId: Long): Flow<Long> = dao.observeReferralBonusEarned(userId)
+    fun observeUserTopUps(userId: Long): Flow<List<TopUpRequestEntity>> = dao.observeUserTopUps(userId)
+    fun observeAllTopUps(): Flow<List<TopUpWithUser>> = dao.observeAllTopUpsWithUsers()
+    fun observePendingTopUpCount(): Flow<Int> = dao.observePendingTopUpCount()
+
+    fun observeAdViewsToday(userId: Long): Flow<Int> {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return dao.observeAdRewardsSince(userId, cal.timeInMillis)
+    }
+
+    // --- One-time Late Referral Code Application ---
+    suspend fun applyLateReferralCode(userId: Long, rawCode: String): RepoResult<Long> {
+        val code = rawCode.trim()
+        if (code.length < 3) return RepoResult.Error("Enter a valid referral code.")
+        return db.withTransaction {
+            val user = dao.getUserById(userId)
+                ?: return@withTransaction RepoResult.Error("User not found.")
+            if (!user.referredBy.isNullOrBlank()) {
+                return@withTransaction RepoResult.Error("You already used a referral code (${user.referredBy}).")
+            }
+            val referrer = dao.findUserByReferralCode(code)
+                ?: return@withTransaction RepoResult.Error("Referral code not found.")
+            if (referrer.userId == userId) {
+                return@withTransaction RepoResult.Error("You cannot use your own referral code.")
+            }
+            val econ = dao.getEconomySettings() ?: EconomySettingsEntity()
+            val bonus = econ.referralBonusPts
+            val now = System.currentTimeMillis()
+            dao.updateUser(
+                user.copy(
+                    referredBy = referrer.username,
+                    points = user.points + bonus,
+                    updatedAt = now
+                )
+            )
+            dao.updateUser(
+                referrer.copy(
+                    points = referrer.points + bonus,
+                    updatedAt = now
+                )
+            )
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = userId,
+                    activityType = ActivityType.REFERRAL,
+                    description = "Applied referral code from ${referrer.username}",
+                    pointsChange = bonus,
+                    timestamp = now
+                )
+            )
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = referrer.userId,
+                    activityType = ActivityType.REFERRAL,
+                    description = "Referral bonus for inviting ${user.username}",
+                    pointsChange = bonus,
+                    timestamp = now
+                )
+            )
+            RepoResult.Success(bonus, "Referral applied! Both you and ${referrer.username} earned $bonus pts.")
+        }
+    }
+
+    // --- Rewarded Ad (Demo / Simulated Ad Revenue for Owner) ---
+    suspend fun claimRewardedAd(userId: Long): RepoResult<Long> {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return db.withTransaction {
+            val econ = dao.getEconomySettings() ?: EconomySettingsEntity().also {
+                dao.insertEconomySettingsIgnore(it)
+            }
+            val viewsToday = dao.countAdRewardsSince(userId, cal.timeInMillis)
+            if (viewsToday >= econ.dailyAdLimit) {
+                return@withTransaction RepoResult.Error("Daily ad limit reached (${econ.dailyAdLimit}/day). Come back tomorrow!")
+            }
+            val user = dao.getUserById(userId)
+                ?: return@withTransaction RepoResult.Error("User not found.")
+            val reward = econ.adRewardPts
+            val newPoints = user.points + reward
+            val now = System.currentTimeMillis()
+            dao.updateUser(user.copy(points = newPoints, updatedAt = now))
+            dao.addEconomyAdView(econ.adOwnerRevenueInr)
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = userId,
+                    activityType = ActivityType.AD_REWARD,
+                    description = "Watched Rewarded Ad (+$reward pts)",
+                    pointsChange = reward,
+                    timestamp = now
+                )
+            )
+            RepoResult.Success(newPoints, "Earned +$reward pts from rewarded ad!")
+        }
+    }
+
+    // --- Simulated Point Top-Up Packs (Adds Owner Revenue on Admin Approval) ---
+    suspend fun requestPointTopUp(
+        userId: Long,
+        packName: String,
+        pointsAmount: Long,
+        priceInr: Double,
+        rawRef: String
+    ): RepoResult<Unit> {
+        val ref = rawRef.trim()
+        if (ref.length < 3) {
+            return RepoResult.Error("Enter a demo reference ID (min 3 characters).")
+        }
+        dao.insertTopUpRequest(
+            TopUpRequestEntity(
+                userId = userId,
+                packName = packName,
+                pointsAmount = pointsAmount,
+                priceInr = priceInr,
+                paymentRef = ref,
+                status = TopUpStatus.PENDING
+            )
+        )
+        return RepoResult.Success(Unit, "Top-up request for $pointsAmount pts submitted for review.")
+    }
+
+    suspend fun processTopUpRequest(topUpId: Long, approve: Boolean): RepoResult<Unit> {
+        return db.withTransaction {
+            val req = dao.getTopUpById(topUpId)
+                ?: return@withTransaction RepoResult.Error("Top-up request not found.")
+            if (req.status != TopUpStatus.PENDING) {
+                return@withTransaction RepoResult.Error("Request already processed.")
+            }
+            val now = System.currentTimeMillis()
+            val status = if (approve) TopUpStatus.APPROVED else TopUpStatus.REJECTED
+            dao.updateTopUpStatusIfPending(topUpId, status, now)
+            if (approve) {
+                val user = dao.getUserById(req.userId)
+                if (user != null) {
+                    dao.updateUser(user.copy(points = user.points + req.pointsAmount, updatedAt = now))
+                    dao.addEconomyTopUpRevenue(req.priceInr)
+                    dao.insertActivity(
+                        ActivityLogEntity(
+                            userId = req.userId,
+                            activityType = ActivityType.TOPUP_CREDIT,
+                            description = "Top-Up pack '${req.packName}' credited (+${req.pointsAmount} pts)",
+                            pointsChange = req.pointsAmount,
+                            timestamp = now
+                        )
+                    )
+                }
+            }
+            RepoResult.Success(Unit, "Top-up #$topUpId marked $status.")
+        }
+    }
+
+    // --- Admin Game & Economy Management ---
+    suspend fun updateGameConfig(config: GameConfigEntity): RepoResult<Unit> {
+        if (config.minBet < 1L || config.maxBet < config.minBet) {
+            return RepoResult.Error("Max bet must be greater than or equal to Min bet.")
+        }
+        val clamped = config.copy(houseEdgePct = config.houseEdgePct.coerceIn(0.0, 30.0))
+        dao.updateGameConfig(clamped)
+        return RepoResult.Success(Unit, "Saved settings for ${clamped.title}.")
+    }
+
+    suspend fun updateEconomySettings(settings: EconomySettingsEntity): RepoResult<Unit> {
+        if (settings.referralBonusPts < 0L || settings.adRewardPts < 0L || settings.dailyAdLimit < 1) {
+            return RepoResult.Error("Enter valid positive economy settings.")
+        }
+        dao.updateEconomySettings(settings)
+        return RepoResult.Success(Unit, "Economy & referral settings updated.")
+    }
+
+    // --- Casino Mini-Games Atomic Betting Engine (Enforces Admin Game Configs & House Edge) ---
+    suspend fun startWager(
+        userId: Long,
+        gameTitle: String,
+        betPoints: Long
+    ): RepoResult<Long> {
+        if (betPoints <= 0L) return RepoResult.Error("Bet must be greater than 0 points.")
+        return db.withTransaction {
+            val config = findConfigByTitle(gameTitle)
+            if (config != null) {
+                if (!config.enabled) {
+                    return@withTransaction RepoResult.Error("$gameTitle is currently under maintenance.")
+                }
+                if (betPoints < config.minBet || betPoints > config.maxBet) {
+                    return@withTransaction RepoResult.Error("Bet must be between ${config.minBet} and ${config.maxBet} pts.")
+                }
+            }
+            val user = dao.getUserById(userId)
+                ?: return@withTransaction RepoResult.Error("User not found.")
+            if (user.points < betPoints) {
+                return@withTransaction RepoResult.Error(
+                    "Insufficient points! Need $betPoints pts (have ${user.points})."
+                )
+            }
+            val newPoints = user.points - betPoints
+            val now = System.currentTimeMillis()
+            dao.updateUser(user.copy(points = newPoints, updatedAt = now))
+            dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+            dao.addEconomyWager(betPoints)
+            if (config != null) {
+                dao.recordGameWagerStat(config.gameId, betPoints)
+            }
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = userId,
+                    activityType = ActivityType.CASINO_LOSS,
+                    description = "$gameTitle wager placed",
+                    pointsChange = -betPoints,
+                    timestamp = now
+                )
+            )
+            RepoResult.Success(newPoints, "Wager placed")
+        }
+    }
+
+    suspend fun creditGameWin(
+        userId: Long,
+        gameTitle: String,
+        winPoints: Long,
+        detail: String
+    ): RepoResult<Long> {
+        if (winPoints < 0L) return RepoResult.Error("Invalid payout.")
+        return db.withTransaction {
+            val config = findConfigByTitle(gameTitle)
+            val scaledWin = if (config != null && winPoints > 0L) {
+                kotlin.math.floor(winPoints * config.payoutMultiplierScale).toLong().coerceAtLeast(1L)
+            } else winPoints
+
+            val user = dao.getUserById(userId)
+                ?: return@withTransaction RepoResult.Error("User not found.")
+            val newPoints = user.points + scaledWin
+            val now = System.currentTimeMillis()
+            if (scaledWin > 0L) {
+                dao.updateUser(user.copy(points = newPoints, updatedAt = now))
+                dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+                dao.addEconomyPayout(scaledWin)
+                if (config != null) {
+                    dao.recordGamePayoutStat(config.gameId, scaledWin)
+                }
+            }
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = userId,
+                    activityType = if (scaledWin > 0L) ActivityType.CASINO_WIN else ActivityType.CASINO_LOSS,
+                    description = "$gameTitle: $detail",
+                    pointsChange = scaledWin,
+                    timestamp = now
+                )
+            )
+            RepoResult.Success(newPoints, detail)
+        }
+    }
+
+    suspend fun settleInstantGame(
+        userId: Long,
+        gameTitle: String,
+        betPoints: Long,
+        payoutPoints: Long,
+        detail: String
+    ): RepoResult<Long> {
+        if (betPoints <= 0L) return RepoResult.Error("Bet must be greater than 0 points.")
+        val rawPayout = payoutPoints.coerceAtLeast(0L)
+        return db.withTransaction {
+            val config = findConfigByTitle(gameTitle)
+            if (config != null) {
+                if (!config.enabled) {
+                    return@withTransaction RepoResult.Error("$gameTitle is currently under maintenance.")
+                }
+                if (betPoints < config.minBet || betPoints > config.maxBet) {
+                    return@withTransaction RepoResult.Error("Bet must be between ${config.minBet} and ${config.maxBet} pts.")
+                }
+            }
+            val safePayout = if (config != null && rawPayout > 0L) {
+                kotlin.math.floor(rawPayout * config.payoutMultiplierScale).toLong().coerceAtLeast(1L)
+            } else rawPayout
+
+            val user = dao.getUserById(userId)
+                ?: return@withTransaction RepoResult.Error("User not found.")
+            if (user.points < betPoints) {
+                return@withTransaction RepoResult.Error(
+                    "Insufficient points! Need $betPoints pts (have ${user.points})."
+                )
+            }
+            val netDelta = safePayout - betPoints
+            val newPoints = (user.points + netDelta).coerceAtLeast(0L)
+            val now = System.currentTimeMillis()
+            dao.updateUser(user.copy(points = newPoints, updatedAt = now))
+            dao.insertEconomySettingsIgnore(EconomySettingsEntity())
+            dao.addEconomyWager(betPoints)
+            if (safePayout > 0L) {
+                dao.addEconomyPayout(safePayout)
+            }
+            if (config != null) {
+                dao.recordGameWagerStat(config.gameId, betPoints)
+                if (safePayout > 0L) dao.recordGamePayoutStat(config.gameId, safePayout)
+            }
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = userId,
+                    activityType = if (safePayout > betPoints) ActivityType.CASINO_WIN else ActivityType.CASINO_LOSS,
+                    description = "$gameTitle: $detail",
+                    pointsChange = netDelta,
+                    timestamp = now
+                )
+            )
+            RepoResult.Success(newPoints, detail)
+        }
+    }
+
+    private suspend fun findConfigByTitle(title: String): GameConfigEntity? {
+        val id = com.example.ui.GameId.entries.firstOrNull {
+            it.title.equals(title, ignoreCase = true)
+        }?.name ?: return null
+        return dao.getGameConfig(id)
+    }
+
     private suspend fun generateUniqueReferralCode(username: String): String {
         val prefix = username.uppercase(Locale.US).take(6)
         repeat(15) {
@@ -725,3 +1117,4 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         return "$prefix${System.currentTimeMillis() % 10000}"
     }
 }
+

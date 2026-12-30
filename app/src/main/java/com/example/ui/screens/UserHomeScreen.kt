@@ -1,0 +1,435 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.ActivityLogEntity
+import com.example.data.GameRules
+import com.example.data.UserEntity
+import com.example.ui.GameMode
+import com.example.ui.components.ActivityRow
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.StatTile
+import com.example.ui.formatInr
+import com.example.ui.formatPoints
+import com.example.ui.theme.SpinEarnTokens
+
+@Composable
+fun UserHomeScreen(
+    user: UserEntity,
+    recentActivities: List<ActivityLogEntity>,
+    canClaimBonus: Boolean,
+    isBusy: Boolean,
+    onClaimDailyBonus: () -> Unit,
+    onOpenGame: (GameMode) -> Unit,
+    onOpenRefer: () -> Unit,
+    onViewAllHistory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extras = SpinEarnTokens.extras
+    val previewPainter = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_hero_banner)
+    } else null
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Promo Banner Strip
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.promo_banner_text),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+        }
+
+        // Hero Balance Card with Generated Artwork
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 8.8f)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = R.drawable.img_hero_banner,
+                        contentDescription = "Rewards Hero Banner",
+                        placeholder = previewPainter,
+                        error = previewPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        extras.heroStart.copy(alpha = 0.92f),
+                                        extras.heroStart.copy(alpha = 0.55f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Welcome back, ${user.username}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${formatPoints(user.points)} pts",
+                                style = MaterialTheme.typography.displaySmall,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "≈ ${formatInr(user.points)} simulated value",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extras.gold
+                            )
+                        }
+                        Button(
+                            onClick = { onOpenGame(GameMode.SPIN) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = extras.gold,
+                                contentColor = Color(0xFF2B1B00)
+                            ),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.testTag("hero_spin_now_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Spin & Win", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2x2 Stats Grid
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatTile(
+                        label = "BALANCE",
+                        value = "${formatPoints(user.points)}",
+                        subtitle = "points",
+                        icon = Icons.Rounded.MonetizationOn,
+                        accent = extras.gold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "SPINS LEFT",
+                        value = "${user.spinsLeft} / ${user.spinsTotal}",
+                        subtitle = "wheel",
+                        icon = Icons.Rounded.Refresh,
+                        accent = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatTile(
+                        label = "SLOT TOKENS",
+                        value = "${user.slotsTokens}",
+                        subtitle = "1 token/play",
+                        icon = Icons.Rounded.Casino,
+                        accent = extras.danger,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "SCRATCH CARDS",
+                        value = "${user.scratchCardsLeft}",
+                        subtitle = "available",
+                        icon = Icons.Rounded.ConfirmationNumber,
+                        accent = extras.plum,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // Daily Bonus Action Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (canClaimBonus) extras.successContainer else MaterialTheme.colorScheme.surface,
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(extras.success.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (canClaimBonus) Icons.Rounded.CalendarMonth else Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = extras.success,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Daily Bonus (+${GameRules.DAILY_BONUS_POINTS} pts)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (canClaimBonus) "Ready to claim today!" else "Claimed today. Come back tomorrow.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = onClaimDailyBonus,
+                        enabled = canClaimBonus && !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = extras.success),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("claim_daily_bonus_button")
+                    ) {
+                        Text(if (canClaimBonus) "Claim" else "Done")
+                    }
+                }
+            }
+        }
+
+        // Play Zone Cards
+        item {
+            Text(
+                text = "Quick Play",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GameShortcutCard(
+                        title = "Spin Wheel",
+                        subtitle = "Up to 100 pts",
+                        icon = Icons.Rounded.Refresh,
+                        accent = MaterialTheme.colorScheme.primary,
+                        onClick = { onOpenGame(GameMode.SPIN) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_spin_card")
+                    )
+                    GameShortcutCard(
+                        title = "Slot Machine",
+                        subtitle = "Jackpot 500 pts",
+                        icon = Icons.Rounded.Casino,
+                        accent = extras.danger,
+                        onClick = { onOpenGame(GameMode.SLOTS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_slots_card")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GameShortcutCard(
+                        title = "Scratch Cards",
+                        subtitle = "Instant prizes",
+                        icon = Icons.Rounded.ConfirmationNumber,
+                        accent = extras.gold,
+                        onClick = { onOpenGame(GameMode.SCRATCH) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_scratch_card")
+                    )
+                    GameShortcutCard(
+                        title = "Refer & Earn",
+                        subtitle = "+50 pts each",
+                        icon = Icons.Rounded.GroupAdd,
+                        accent = extras.plum,
+                        onClick = onOpenRefer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_refer_card")
+                    )
+                }
+            }
+        }
+
+        // Recent Activity Section
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Recent Activity",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                TextButton(
+                    onClick = onViewAllHistory,
+                    modifier = Modifier.testTag("view_all_history_button")
+                ) {
+                    Text("View All")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        if (recentActivities.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Rounded.History,
+                    title = "No activity yet",
+                    subtitle = "Spin the wheel, try slots, or claim your daily bonus to start earning!"
+                )
+            }
+        } else {
+            items(recentActivities.take(5), key = { it.logId }) { activity ->
+                ActivityRow(item = activity)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameShortcutCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

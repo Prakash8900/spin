@@ -1,0 +1,6 @@
+{
+  "name": "SpinEarn",
+  "description": "Spin & Earn rewards Android app with Spin Wheel, Slot Machine, Scratch Cards, Daily Bonus, Referrals, Withdrawals, Support Tickets, and a full Admin Panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

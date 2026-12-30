@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">SpinEarn</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_games">Games</string>
+    <string name="nav_redeem">Redeem</string>
+    <string name="nav_history">History</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_admin_overview">Overview</string>
+    <string name="nav_admin_payouts">Payouts</string>
+    <string name="nav_admin_users">Users</string>
+    <string name="nav_admin_tickets">Tickets</string>
+    <string name="auth_subtitle">Play mini-games, earn points &amp; manage rewards in one clean app.</string>
+    <string name="simulation_notice">Simulation Only: Points conversion (100 pts = ₹0.25) is simulated locally. Do not enter real banking or financial details.</string>
+    <string name="promo_banner_text">Refer a friend and both of you earn 50 bonus points instantly!</string>
+</resources>

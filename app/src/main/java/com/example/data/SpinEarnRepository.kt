@@ -1,6 +1,8 @@
 package com.example.data
 
 import androidx.room.withTransaction
+import com.example.util.ReferralLinks
+import com.example.util.UpiUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.security.SecureRandom
@@ -148,7 +150,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         rawReferralCode: String
     ): RepoResult<UserEntity> {
         val username = rawUsername.trim()
-        val referralCode = rawReferralCode.trim()
+        val referralCode = ReferralLinks.extractCode(rawReferralCode)
 
         if (username.length !in 3..50) {
             return RepoResult.Error("Username must be between 3 and 50 characters.")
@@ -764,7 +766,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         )
     }
 
-    // --- Seed Defaults for All 18 Games & Economy Settings ---
+    // --- Seed Defaults for All 18 Games, Economy Settings & Starter Ads ---
     suspend fun ensureDefaultsSeeded(allGames: List<Pair<String, String>>) {
         dao.insertEconomySettingsIgnore(EconomySettingsEntity())
         allGames.forEach { (id, title) ->
@@ -779,6 +781,30 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                 )
             )
         }
+        if (dao.countCustomAds() == 0) {
+            dao.insertCustomAd(
+                CustomAdEntity(
+                    title = "Boost Gaming Gear Deal",
+                    description = "Preview this short sponsor spotlight to unlock bonus arcade points instantly.",
+                    sponsorName = "Demo Sponsor • GearHub",
+                    rewardPts = 20L,
+                    durationSec = 5,
+                    ownerRevenueInr = 0.60,
+                    isActive = true
+                )
+            )
+            dao.insertCustomAd(
+                CustomAdEntity(
+                    title = "Weekend Arcade Special",
+                    description = "Watch this brief showcase clip and claim free reward points for all 18 games.",
+                    sponsorName = "Demo Sponsor • ArcadeMax",
+                    rewardPts = 15L,
+                    durationSec = 4,
+                    ownerRevenueInr = 0.45,
+                    isActive = true
+                )
+            )
+        }
     }
 
     // --- Extra Observers ---
@@ -789,6 +815,109 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
     fun observeUserTopUps(userId: Long): Flow<List<TopUpRequestEntity>> = dao.observeUserTopUps(userId)
     fun observeAllTopUps(): Flow<List<TopUpWithUser>> = dao.observeAllTopUpsWithUsers()
     fun observePendingTopUpCount(): Flow<Int> = dao.observePendingTopUpCount()
+    fun observeAllCustomAds(): Flow<List<CustomAdEntity>> = dao.observeAllCustomAds()
+    fun observeActiveCustomAds(): Flow<List<CustomAdEntity>> = dao.observeActiveCustomAds()
+
+    // --- Admin Custom Ads Management ---
+    suspend fun saveCustomAd(
+        adId: Long,
+        rawTitle: String,
+        rawDescription: String,
+        rawSponsor: String,
+        rewardPts: Long,
+        durationSec: Int,
+        ownerRevenueInr: Double,
+        isActive: Boolean
+    ): RepoResult<Unit> {
+        val title = rawTitle.trim()
+        val description = rawDescription.trim()
+        val sponsor = rawSponsor.trim()
+        if (title.length < 3) return RepoResult.Error("Ad title must be at least 3 characters.")
+        if (sponsor.length < 2) return RepoResult.Error("Enter a sponsor name.")
+        if (rewardPts < 1L) return RepoResult.Error("Reward points must be at least 1.")
+        if (durationSec !in 2..60) return RepoResult.Error("Duration must be between 2 and 60 seconds.")
+        if (ownerRevenueInr < 0.0) return RepoResult.Error("Owner revenue cannot be negative.")
+
+        return if (adId == 0L) {
+            dao.insertCustomAd(
+                CustomAdEntity(
+                    title = title,
+                    description = description.ifEmpty { "Watch this sponsor clip to earn bonus points." },
+                    sponsorName = sponsor,
+                    rewardPts = rewardPts,
+                    durationSec = durationSec,
+                    ownerRevenueInr = ownerRevenueInr,
+                    isActive = isActive
+                )
+            )
+            RepoResult.Success(Unit, "New ad \"$title\" published!")
+        } else {
+            val existing = dao.getCustomAdById(adId) ?: return RepoResult.Error("Ad not found.")
+            dao.updateCustomAd(
+                existing.copy(
+                    title = title,
+                    description = description.ifEmpty { existing.description },
+                    sponsorName = sponsor,
+                    rewardPts = rewardPts,
+                    durationSec = durationSec,
+                    ownerRevenueInr = ownerRevenueInr,
+                    isActive = isActive
+                )
+            )
+            RepoResult.Success(Unit, "Updated ad \"$title\".")
+        }
+    }
+
+    suspend fun toggleCustomAd(ad: CustomAdEntity, active: Boolean): RepoResult<Unit> {
+        dao.updateCustomAd(ad.copy(isActive = active))
+        return RepoResult.Success(Unit, if (active) "\"${ad.title}\" enabled." else "\"${ad.title}\" paused.")
+    }
+
+    suspend fun deleteCustomAd(adId: Long): RepoResult<Unit> {
+        dao.deleteCustomAdById(adId)
+        return RepoResult.Success(Unit, "Ad deleted.")
+    }
+
+    suspend fun claimCustomAdReward(userId: Long, adId: Long): RepoResult<Long> {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return db.withTransaction {
+            val econ = dao.getEconomySettings() ?: EconomySettingsEntity().also {
+                dao.insertEconomySettingsIgnore(it)
+            }
+            val viewsToday = dao.countAdRewardsSince(userId, cal.timeInMillis)
+            if (viewsToday >= econ.dailyAdLimit) {
+                return@withTransaction RepoResult.Error("Daily ad limit reached (${econ.dailyAdLimit}/day). Come back tomorrow!")
+            }
+            val ad = dao.getCustomAdById(adId)
+                ?: return@withTransaction RepoResult.Error("This ad is no longer available.")
+            if (!ad.isActive) {
+                return@withTransaction RepoResult.Error("This ad is currently paused.")
+            }
+            val user = dao.getUserById(userId)
+                ?: return@withTransaction RepoResult.Error("User not found.")
+            val reward = ad.rewardPts
+            val newPoints = user.points + reward
+            val now = System.currentTimeMillis()
+            dao.updateUser(user.copy(points = newPoints, updatedAt = now))
+            dao.incrementCustomAdViews(adId)
+            dao.addEconomyAdView(ad.ownerRevenueInr)
+            dao.insertActivity(
+                ActivityLogEntity(
+                    userId = userId,
+                    activityType = ActivityType.AD_REWARD,
+                    description = "Watched ad: ${ad.title} (+$reward pts)",
+                    pointsChange = reward,
+                    timestamp = now
+                )
+            )
+            RepoResult.Success(newPoints, "Earned +$reward pts from ${ad.sponsorName}!")
+        }
+    }
 
     fun observeAdViewsToday(userId: Long): Flow<Int> {
         val cal = java.util.Calendar.getInstance().apply {
@@ -802,8 +931,8 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
 
     // --- One-time Late Referral Code Application ---
     suspend fun applyLateReferralCode(userId: Long, rawCode: String): RepoResult<Long> {
-        val code = rawCode.trim()
-        if (code.length < 3) return RepoResult.Error("Enter a valid referral code.")
+        val code = ReferralLinks.extractCode(rawCode)
+        if (code.length < 3) return RepoResult.Error("Enter a valid referral code or invite link.")
         return db.withTransaction {
             val user = dao.getUserById(userId)
                 ?: return@withTransaction RepoResult.Error("User not found.")
@@ -889,7 +1018,7 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         }
     }
 
-    // --- Simulated Point Top-Up Packs (Adds Owner Revenue on Admin Approval) ---
+    // --- UPI Point Top-Up Packs (UTR Verification & Owner Revenue on Admin Approval) ---
     suspend fun requestPointTopUp(
         userId: Long,
         packName: String,
@@ -897,24 +1026,41 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         priceInr: Double,
         rawRef: String
     ): RepoResult<Unit> {
-        val ref = rawRef.trim()
-        if (ref.length < 3) {
-            return RepoResult.Error("Enter a demo reference ID (min 3 characters).")
+        val ref = rawRef.trim().uppercase(Locale.US)
+        if (!UpiUtils.isValidUtr(ref)) {
+            return RepoResult.Error("Enter a valid 12-digit UTR / Transaction Ref ID (8–22 letters/numbers).")
         }
-        dao.insertTopUpRequest(
-            TopUpRequestEntity(
-                userId = userId,
-                packName = packName,
-                pointsAmount = pointsAmount,
-                priceInr = priceInr,
-                paymentRef = ref,
-                status = TopUpStatus.PENDING
+        return db.withTransaction {
+            val existing = dao.findTopUpByRef(ref)
+            if (existing != null) {
+                return@withTransaction RepoResult.Error("This UTR number ($ref) has already been submitted.")
+            }
+            dao.insertTopUpRequest(
+                TopUpRequestEntity(
+                    userId = userId,
+                    packName = packName,
+                    pointsAmount = pointsAmount,
+                    priceInr = priceInr,
+                    paymentRef = ref,
+                    status = TopUpStatus.PENDING
+                )
             )
-        )
-        return RepoResult.Success(Unit, "Top-up request for $pointsAmount pts submitted for review.")
+            RepoResult.Success(
+                Unit,
+                "Payment request submitted! Points will be added after UTR verification."
+            )
+        }
     }
 
-    suspend fun processTopUpRequest(topUpId: Long, approve: Boolean): RepoResult<Unit> {
+    suspend fun processTopUpRequest(
+        topUpId: Long,
+        approve: Boolean,
+        rawAdminNote: String = ""
+    ): RepoResult<Unit> {
+        val noteInput = rawAdminNote.trim()
+        if (!approve && noteInput.isEmpty()) {
+            return RepoResult.Error("Please enter a rejection reason for the user.")
+        }
         return db.withTransaction {
             val req = dao.getTopUpById(topUpId)
                 ?: return@withTransaction RepoResult.Error("Top-up request not found.")
@@ -923,7 +1069,11 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
             }
             val now = System.currentTimeMillis()
             val status = if (approve) TopUpStatus.APPROVED else TopUpStatus.REJECTED
-            dao.updateTopUpStatusIfPending(topUpId, status, now)
+            val finalNote = if (approve) {
+                noteInput.ifEmpty { "Payment verified & points credited." }
+            } else noteInput
+
+            dao.updateTopUpStatusIfPending(topUpId, status, finalNote, now)
             if (approve) {
                 val user = dao.getUserById(req.userId)
                 if (user != null) {
@@ -933,14 +1083,19 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
                         ActivityLogEntity(
                             userId = req.userId,
                             activityType = ActivityType.TOPUP_CREDIT,
-                            description = "Top-Up pack '${req.packName}' credited (+${req.pointsAmount} pts)",
+                            description = "Top-Up '${req.packName}' verified (UTR ${req.paymentRef}) +${req.pointsAmount} pts",
                             pointsChange = req.pointsAmount,
                             timestamp = now
                         )
                     )
                 }
             }
-            RepoResult.Success(Unit, "Top-up #$topUpId marked $status.")
+            val msg = if (approve) {
+                "Verified! +${req.pointsAmount} pts added to user wallet."
+            } else {
+                "Top-up #$topUpId rejected."
+            }
+            RepoResult.Success(Unit, msg)
         }
     }
 
@@ -958,8 +1113,42 @@ class SpinEarnRepository(private val db: SpinEarnDatabase) {
         if (settings.referralBonusPts < 0L || settings.adRewardPts < 0L || settings.dailyAdLimit < 1) {
             return RepoResult.Error("Enter valid positive economy settings.")
         }
+        dao.insertEconomySettingsIgnore(EconomySettingsEntity())
         dao.updateEconomySettings(settings)
         return RepoResult.Success(Unit, "Economy & referral settings updated.")
+    }
+
+    suspend fun updatePaymentSettings(
+        rawUpiId: String,
+        rawPayeeName: String,
+        qrPath: String?,
+        rawPaymentNote: String
+    ): RepoResult<Unit> {
+        val upiId = rawUpiId.trim()
+        val payeeName = rawPayeeName.trim()
+        val note = rawPaymentNote.trim()
+        if (!UpiUtils.isValidUpiId(upiId)) {
+            return RepoResult.Error("Enter a valid UPI ID (e.g., name@ybl or merchant@okaxis).")
+        }
+        if (payeeName.length < 2) {
+            return RepoResult.Error("Enter a valid merchant/payee name.")
+        }
+        return db.withTransaction {
+            val current = dao.getEconomySettings() ?: EconomySettingsEntity().also {
+                dao.insertEconomySettingsIgnore(it)
+            }
+            dao.updateEconomySettings(
+                current.copy(
+                    adminUpiId = upiId,
+                    adminUpiName = payeeName,
+                    adminQrPath = qrPath,
+                    paymentNote = note.ifEmpty {
+                        "Pay exact amount via any UPI app and submit the 12-digit UTR number."
+                    }
+                )
+            )
+            RepoResult.Success(Unit, "Admin UPI ID & QR payment settings saved!")
+        }
     }
 
     // --- Casino Mini-Games Atomic Betting Engine (Enforces Admin Game Configs & House Edge) ---

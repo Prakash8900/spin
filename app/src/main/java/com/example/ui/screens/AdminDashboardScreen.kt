@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -199,13 +200,17 @@ fun AdminOverviewScreen(
 fun AdminPayoutsScreen(
     withdrawals: List<WithdrawalWithUser>,
     topUps: List<TopUpWithUser>,
+    economy: EconomySettingsEntity,
+    isBusy: Boolean,
     onProcessWithdrawal: (id: Long, approve: Boolean, reason: String) -> Unit,
-    onProcessTopUp: (id: Long, approve: Boolean) -> Unit,
+    onProcessTopUp: (id: Long, approve: Boolean, note: String) -> Unit,
+    onSavePaymentSettings: (upiId: String, payeeName: String, qrPath: String?, paymentNote: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var section by rememberSaveable { mutableStateOf("withdrawals") }
+    var section by rememberSaveable { mutableStateOf("topups") }
     var statusFilter by rememberSaveable { mutableStateOf("pending") }
     var rejectTarget by remember { mutableStateOf<WithdrawalWithUser?>(null) }
+    var rejectTopUpTarget by remember { mutableStateOf<TopUpWithUser?>(null) }
 
     val filteredWithdrawals = remember(withdrawals, statusFilter) {
         if (statusFilter == "all") withdrawals else withdrawals.filter { it.status == statusFilter }
@@ -218,34 +223,50 @@ fun AdminPayoutsScreen(
     val pendingT = remember(topUps) { topUps.count { it.status == "pending" } }
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
+        LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                .padding(top = 10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
-                selected = section == "withdrawals",
-                onClick = { section = "withdrawals" },
-                label = { Text("Withdrawals ($pendingW)") },
-                modifier = Modifier.testTag("admin_section_withdrawals")
-            )
-            FilterChip(
-                selected = section == "topups",
-                onClick = { section = "topups" },
-                label = { Text("Top-Ups ($pendingT)") },
-                modifier = Modifier.testTag("admin_section_topups")
-            )
+            item {
+                FilterChip(
+                    selected = section == "topups",
+                    onClick = { section = "topups" },
+                    label = { Text("Top-Ups ($pendingT)") },
+                    modifier = Modifier.testTag("admin_section_topups")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = section == "withdrawals",
+                    onClick = { section = "withdrawals" },
+                    label = { Text("Withdrawals ($pendingW)") },
+                    modifier = Modifier.testTag("admin_section_withdrawals")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = section == "upi",
+                    onClick = { section = "upi" },
+                    label = { Text("UPI & QR Setup") },
+                    modifier = Modifier.testTag("admin_section_upi")
+                )
+            }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("pending" to "Pending", "approved" to "Approved", "rejected" to "Rejected", "all" to "All")
-                .forEach { (key, label) ->
+        if (section != "upi") {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(
+                    listOf("pending" to "Pending", "approved" to "Approved", "rejected" to "Rejected", "all" to "All")
+                ) { (key, label) ->
                     FilterChip(
                         selected = statusFilter == key,
                         onClick = { statusFilter = key },
@@ -253,47 +274,60 @@ fun AdminPayoutsScreen(
                         modifier = Modifier.testTag("admin_payout_filter_$key")
                     )
                 }
+            }
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (section == "withdrawals") {
-                if (filteredWithdrawals.isEmpty()) {
+            when (section) {
+                "upi" -> {
                     item {
-                        EmptyStateCard(
-                            icon = Icons.Rounded.Payments,
-                            title = "No $statusFilter payouts",
-                            subtitle = "Withdrawal requests submitted by users will appear here."
-                        )
-                    }
-                } else {
-                    items(filteredWithdrawals, key = { it.withdrawalId }) { req ->
-                        AdminWithdrawalCard(
-                            req = req,
-                            onApprove = { onProcessWithdrawal(req.withdrawalId, true, "Approved by admin.") },
-                            onRejectClick = { rejectTarget = req }
+                        AdminPaymentSettingsCard(
+                            economy = economy,
+                            isBusy = isBusy,
+                            onSavePaymentSettings = onSavePaymentSettings
                         )
                     }
                 }
-            } else {
-                if (filteredTopUps.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            icon = Icons.Rounded.Payments,
-                            title = "No $statusFilter top-ups",
-                            subtitle = "Simulated point pack top-up requests will appear here for approval."
-                        )
+                "withdrawals" -> {
+                    if (filteredWithdrawals.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                icon = Icons.Rounded.Payments,
+                                title = "No $statusFilter payouts",
+                                subtitle = "Withdrawal requests submitted by users will appear here."
+                            )
+                        }
+                    } else {
+                        items(filteredWithdrawals, key = { it.withdrawalId }) { req ->
+                            AdminWithdrawalCard(
+                                req = req,
+                                onApprove = { onProcessWithdrawal(req.withdrawalId, true, "Approved by admin.") },
+                                onRejectClick = { rejectTarget = req }
+                            )
+                        }
                     }
-                } else {
-                    items(filteredTopUps, key = { it.topUpId }) { req ->
-                        AdminTopUpCard(
-                            req = req,
-                            onApprove = { onProcessTopUp(req.topUpId, true) },
-                            onReject = { onProcessTopUp(req.topUpId, false) }
-                        )
+                }
+                else -> {
+                    if (filteredTopUps.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                icon = Icons.Rounded.Payments,
+                                title = "No $statusFilter top-ups",
+                                subtitle = "User UPI payment requests with UTR numbers will appear here for verification."
+                            )
+                        }
+                    } else {
+                        items(filteredTopUps, key = { it.topUpId }) { req ->
+                            AdminTopUpCard(
+                                req = req,
+                                onApprove = { onProcessTopUp(req.topUpId, true, "UTR verified & points credited.") },
+                                onReject = { rejectTopUpTarget = req }
+                            )
+                        }
                     }
                 }
             }
@@ -310,6 +344,63 @@ fun AdminPayoutsScreen(
             }
         )
     }
+
+    rejectTopUpTarget?.let { target ->
+        RejectTopUpDialog(
+            req = target,
+            onDismiss = { rejectTopUpTarget = null },
+            onConfirm = { reason ->
+                onProcessTopUp(target.topUpId, false, reason)
+                rejectTopUpTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun RejectTopUpDialog(
+    req: TopUpWithUser,
+    onDismiss: () -> Unit,
+    onConfirm: (reason: String) -> Unit
+) {
+    val extras = SpinEarnTokens.extras
+    var reason by remember { mutableStateOf("UTR not found in payment statement") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reject Top-Up #${req.topUpId}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "No points will be added to ${req.username} (UTR: ${req.paymentRef}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Reason (shown to user)") },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reject_topup_reason_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(reason) },
+                enabled = reason.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = extras.danger),
+                modifier = Modifier.testTag("confirm_reject_topup_button")
+            ) {
+                Text("Reject")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

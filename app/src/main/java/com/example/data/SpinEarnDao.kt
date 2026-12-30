@@ -213,13 +213,16 @@ interface SpinEarnDao {
     @Query("SELECT * FROM topup_requests WHERE topup_id = :id LIMIT 1")
     suspend fun getTopUpById(id: Long): TopUpRequestEntity?
 
+    @Query("SELECT * FROM topup_requests WHERE UPPER(payment_ref) = UPPER(:ref) LIMIT 1")
+    suspend fun findTopUpByRef(ref: String): TopUpRequestEntity?
+
     @Query("SELECT * FROM topup_requests WHERE user_id = :userId ORDER BY created_at DESC")
     fun observeUserTopUps(userId: Long): Flow<List<TopUpRequestEntity>>
 
     @Query(
         """
         SELECT t.topup_id, t.user_id, u.username, t.pack_name, t.points_amount,
-               t.price_inr, t.payment_ref, t.status, t.created_at
+               t.price_inr, t.payment_ref, t.status, t.admin_note, t.created_at
         FROM topup_requests t
         INNER JOIN users u ON t.user_id = u.user_id
         ORDER BY CASE WHEN t.status = 'pending' THEN 0 ELSE 1 END, t.created_at DESC
@@ -230,7 +233,31 @@ interface SpinEarnDao {
     @Query("SELECT COUNT(*) FROM topup_requests WHERE status = 'pending'")
     fun observePendingTopUpCount(): Flow<Int>
 
-    @Query("UPDATE topup_requests SET status = :status, processed_at = :processedAt WHERE topup_id = :id AND status = 'pending'")
-    suspend fun updateTopUpStatusIfPending(id: Long, status: String, processedAt: Long): Int
-}
+    @Query("UPDATE topup_requests SET status = :status, admin_note = :note, processed_at = :processedAt WHERE topup_id = :id AND status = 'pending'")
+    suspend fun updateTopUpStatusIfPending(id: Long, status: String, note: String, processedAt: Long): Int
 
+    // --- Admin Custom Ads ---
+    @Insert
+    suspend fun insertCustomAd(ad: CustomAdEntity): Long
+
+    @Update
+    suspend fun updateCustomAd(ad: CustomAdEntity)
+
+    @Query("DELETE FROM custom_ads WHERE ad_id = :adId")
+    suspend fun deleteCustomAdById(adId: Long)
+
+    @Query("SELECT * FROM custom_ads WHERE ad_id = :adId LIMIT 1")
+    suspend fun getCustomAdById(adId: Long): CustomAdEntity?
+
+    @Query("SELECT COUNT(*) FROM custom_ads")
+    suspend fun countCustomAds(): Int
+
+    @Query("SELECT * FROM custom_ads ORDER BY is_active DESC, created_at DESC")
+    fun observeAllCustomAds(): Flow<List<CustomAdEntity>>
+
+    @Query("SELECT * FROM custom_ads WHERE is_active = 1 ORDER BY created_at DESC")
+    fun observeActiveCustomAds(): Flow<List<CustomAdEntity>>
+
+    @Query("UPDATE custom_ads SET total_views = total_views + 1 WHERE ad_id = :adId")
+    suspend fun incrementCustomAdViews(adId: Long)
+}

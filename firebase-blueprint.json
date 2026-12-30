@@ -1,0 +1,283 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account, wallet points, game plays, and referral metadata.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 160 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "referralCode": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "referredBy": { "type": "string", "maxLength": 60 },
+        "points": { "type": "integer", "minimum": 0 },
+        "spinsTotal": { "type": "integer", "minimum": 0 },
+        "spinsLeft": { "type": "integer", "minimum": 0 },
+        "slotsTokens": { "type": "integer", "minimum": 0 },
+        "scratchCardsLeft": { "type": "integer", "minimum": 0 },
+        "lastDailyBonusClaimed": { "type": "string", "maxLength": 16 },
+        "lastSpinTime": { "type": "integer" },
+        "lastScratchTime": { "type": "integer" },
+        "adViewsDate": { "type": "string", "maxLength": 16 },
+        "adViewsToday": { "type": "integer", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": [
+        "displayName",
+        "email",
+        "referralCode",
+        "points",
+        "spinsTotal",
+        "spinsLeft",
+        "slotsTokens",
+        "scratchCardsLeft",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityEntry": {
+      "title": "Activity Entry",
+      "description": "User-scoped history log of game results, bonuses, referrals, top-ups, and withdrawals.",
+      "type": "object",
+      "properties": {
+        "activityType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "pointsChange": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": ["activityType", "description", "pointsChange", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "Referral Code Lookup",
+      "description": "Minimal non-PII lookup doc mapping referral code to owner UID.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": ["ownerUid", "ownerName", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "Referral Bonus Claim",
+      "description": "Tracks a referral redemption so the referrer safely claims their own bonus.",
+      "type": "object",
+      "properties": {
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "refereeUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "refereeName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bonusPts": { "type": "integer", "minimum": 0, "maximum": 500 },
+        "status": { "type": "string", "enum": ["pending", "credited"] },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": [
+        "referrerUid",
+        "referrerName",
+        "refereeUid",
+        "refereeName",
+        "bonusPts",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WithdrawalRequest": {
+      "title": "Withdrawal Request",
+      "description": "User payout request reviewed by the admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "amountPoints": { "type": "integer", "minimum": 500, "maximum": 1000000 },
+        "method": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "details": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNotes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": [
+        "userId",
+        "username",
+        "amountPoints",
+        "method",
+        "details",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TopUpRequest": {
+      "title": "UPI Point Top-Up Request",
+      "description": "Point pack purchase request keyed by unique uppercase UTR reference number.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "packName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "pointsAmount": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "priceInr": { "type": "number", "minimum": 0 },
+        "paymentRef": { "type": "string", "minLength": 8, "maxLength": 22 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": [
+        "userId",
+        "username",
+        "packName",
+        "pointsAmount",
+        "priceInr",
+        "paymentRef",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "Support Ticket",
+      "description": "Customer support ticket submitted by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 6, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": ["userId", "username", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "EconomySettings": {
+      "title": "Economy & UPI Settings",
+      "description": "Global platform rates, ad rewards, referral bonus, and admin UPI payment info.",
+      "type": "object",
+      "properties": {
+        "referralBonusPts": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "dailyBonusPts": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "adRewardPts": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "adOwnerRevenueInr": { "type": "number", "minimum": 0 },
+        "dailyAdLimit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "totalAdViews": { "type": "integer", "minimum": 0 },
+        "totalAdRevenueInr": { "type": "number", "minimum": 0 },
+        "totalTopUpRevenueInr": { "type": "number", "minimum": 0 },
+        "totalGameWageredPts": { "type": "integer", "minimum": 0 },
+        "totalGamePaidPts": { "type": "integer", "minimum": 0 },
+        "adminUpiId": { "type": "string", "maxLength": 100 },
+        "adminUpiName": { "type": "string", "maxLength": 80 },
+        "paymentNote": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": [
+        "referralBonusPts",
+        "dailyBonusPts",
+        "adRewardPts",
+        "dailyAdLimit",
+        "adminUpiId",
+        "adminUpiName",
+        "paymentNote",
+        "updatedAt"
+      ]
+    },
+    "GameConfig": {
+      "title": "Game Configuration",
+      "description": "Per-game admin settings for enable toggle, bet limits, and house edge.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "enabled": { "type": "boolean" },
+        "minBet": { "type": "integer", "minimum": 1 },
+        "maxBet": { "type": "integer", "minimum": 1 },
+        "houseEdgePct": { "type": "number", "minimum": 0, "maximum": 30 },
+        "totalBetsCount": { "type": "integer", "minimum": 0 },
+        "totalWagered": { "type": "integer", "minimum": 0 },
+        "totalPaidOut": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": ["title", "enabled", "minBet", "maxBet", "houseEdgePct", "updatedAt"]
+    },
+    "CustomAd": {
+      "title": "Custom Sponsor Ad",
+      "description": "Admin-managed sponsor ad unit users can watch for reward points.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "sponsorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rewardPts": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "durationSec": { "type": "integer", "minimum": 2, "maximum": 60 },
+        "ownerRevenueInr": { "type": "number", "minimum": 0 },
+        "active": { "type": "boolean" },
+        "totalViews": { "type": "integer", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": [
+        "title",
+        "description",
+        "sponsorName",
+        "rewardPts",
+        "durationSec",
+        "ownerRevenueInr",
+        "active",
+        "totalViews",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account & wallet profile"
+    },
+    "/users/{userId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityEntry" },
+      "description": "Private user activity ledger"
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Referral code lookup table"
+    },
+    "/referral_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "Referral claims keyed by referee UID"
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Payout withdrawal requests"
+    },
+    "/topup_requests/{utrId}": {
+      "schema": { "$ref": "#/entities/TopUpRequest" },
+      "description": "UPI point top-up requests keyed by uppercase UTR"
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer support tickets"
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/EconomySettings" },
+      "description": "Global economy and UPI/QR configuration"
+    },
+    "/game_configs/{gameId}": {
+      "schema": { "$ref": "#/entities/GameConfig" },
+      "description": "Per-game config for all 18 games"
+    },
+    "/custom_ads/{adId}": {
+      "schema": { "$ref": "#/entities/CustomAd" },
+      "description": "Admin-managed sponsor ads"
+    },
+    "/admins/{adminUid}": {
+      "description": "Console-managed extra admin UIDs"
+    }
+  }
+}

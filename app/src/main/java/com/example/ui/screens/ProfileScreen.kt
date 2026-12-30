@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.CustomAdEntity
 import com.example.data.EconomySettingsEntity
 import com.example.data.SupportTicketEntity
 import com.example.data.TicketStatus
@@ -68,18 +70,25 @@ import com.example.ui.formatDate
 import com.example.ui.formatDateTime
 import com.example.ui.formatPoints
 import com.example.ui.theme.SpinEarnTokens
+import com.example.util.ReferralLinks
 
 @Composable
 fun ProfileScreen(
     user: UserEntity,
     tickets: List<SupportTicketEntity>,
     economy: EconomySettingsEntity,
+    activeAds: List<CustomAdEntity>,
     referredUsers: List<UserEntity>,
     referralBonusEarned: Long,
     adViewsToday: Int,
     topUps: List<TopUpRequestEntity>,
+    sfxEnabled: Boolean,
+    musicEnabled: Boolean,
     isBusy: Boolean,
+    onToggleSfx: () -> Unit,
+    onToggleMusic: () -> Unit,
     onApplyReferralCode: (code: String, onSuccess: () -> Unit) -> Unit,
+    onClaimCustomAd: (adId: Long) -> Unit,
     onClaimRewardedAd: () -> Unit,
     onRequestTopUp: (packName: String, points: Long, priceInr: Double, refId: String, onSuccess: () -> Unit) -> Unit,
     onChangePassword: (current: String, newPw: String, confirm: String, onSuccess: () -> Unit) -> Unit,
@@ -91,7 +100,7 @@ fun ProfileScreen(
     val context = LocalContext.current
     val extras = SpinEarnTokens.extras
     var showChangePwDialog by remember { mutableStateOf(false) }
-    var copiedNotice by remember { mutableStateOf(false) }
+    var copiedNotice by remember { mutableStateOf<String?>(null) }
     var lateRefCode by rememberSaveable { mutableStateOf("") }
     var ticketSubject by rememberSaveable { mutableStateOf("") }
     var ticketMessage by rememberSaveable { mutableStateOf("") }
@@ -148,21 +157,43 @@ fun ProfileScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
 
-                    OutlinedButton(
-                        onClick = { showChangePwDialog = true },
+                    Surface(
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_change_password_button")
+                        color = extras.successContainer,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Change Password", maxLines = 1)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = extras.success,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Google Account Connected • Cloud Sync Active",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = extras.success
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // Sound & Music Preferences
+        item {
+            AudioPreferencesCard(
+                sfxEnabled = sfxEnabled,
+                musicEnabled = musicEnabled,
+                onToggleSfx = onToggleSfx,
+                onToggleMusic = onToggleMusic
+            )
         }
 
         // Real DB Referral Code & Tracking Card
@@ -244,48 +275,116 @@ fun ProfileScreen(
                             modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = user.referralCode,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = extras.plum,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "REFERRAL CODE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = user.referralCode,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = extras.plum
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("Referral Code", user.referralCode))
-                                    copiedNotice = true
+                                    copiedNotice = "Referral code copied!"
                                 },
                                 modifier = Modifier.testTag("copy_referral_button")
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy referral code", tint = extras.plum)
                             }
+                        }
+                    }
+
+                    // Shareable Invite Link Box
+                    val referralLink = remember(user.referralCode) {
+                        ReferralLinks.buildShareLink(user.referralCode)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "INVITE LINK",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = referralLink,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
                             IconButton(
                                 onClick = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            "Join SpinEarn using my referral code ${user.referralCode} and we both earn ${economy.referralBonusPts} bonus points!"
-                                        )
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share referral code"))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Referral Link", referralLink))
+                                    copiedNotice = "Invite link copied!"
                                 },
-                                modifier = Modifier.testTag("share_referral_button")
+                                modifier = Modifier.testTag("copy_referral_link_button")
                             ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share referral code", tint = extras.plum)
+                                Icon(
+                                    Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy invite link",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
-                    if (copiedNotice) {
+
+                    Button(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    ReferralLinks.buildShareMessage(user.referralCode, economy.referralBonusPts)
+                                )
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share invite link"))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = extras.plum),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_referral_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Referral code copied to clipboard!",
-                            style = MaterialTheme.typography.labelSmall,
+                            "Share Invite Link (+${economy.referralBonusPts} pts each)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+
+                    copiedNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = extras.success
                         )
                     }
 
-                    // One-time late referral code entry
+                    // One-time late referral code or link entry
                     if (user.referredBy.isNullOrBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -294,8 +393,8 @@ fun ProfileScreen(
                         ) {
                             OutlinedTextField(
                                 value = lateRefCode,
-                                onValueChange = { lateRefCode = it.uppercase() },
-                                label = { Text("Have a friend's code?") },
+                                onValueChange = { lateRefCode = it },
+                                label = { Text("Have a friend's code or link?") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -305,7 +404,7 @@ fun ProfileScreen(
                                 onClick = {
                                     onApplyReferralCode(lateRefCode) { lateRefCode = "" }
                                 },
-                                enabled = !isBusy && lateRefCode.trim().length >= 3,
+                                enabled = !isBusy && ReferralLinks.extractCode(lateRefCode).length >= 3,
                                 colors = ButtonDefaults.buttonColors(containerColor = extras.plum),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -351,19 +450,22 @@ fun ProfileScreen(
             }
         }
 
-        // Watch Rewarded Ad (Demo)
+        // Watch Rewarded Ads (Custom Sponsor Clips + Demo Fallback)
         item {
             RewardedAdCard(
                 economy = economy,
+                activeAds = activeAds,
                 adViewsToday = adViewsToday,
                 isBusy = isBusy,
-                onClaimRewardedAd = onClaimRewardedAd
+                onClaimCustomAd = onClaimCustomAd,
+                onClaimFallbackAd = onClaimRewardedAd
             )
         }
 
-        // Simulated Point Top-Up Packs
+        // UPI QR Point Top-Up Packs (UTR Verification)
         item {
             PointTopUpPacksCard(
+                economy = economy,
                 topUps = topUps,
                 isBusy = isBusy,
                 onRequestTopUp = onRequestTopUp

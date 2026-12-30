@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -27,22 +25,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CardGiftcard
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Games
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -60,30 +53,38 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.firebase.GoogleSignInButton
 import com.example.ui.theme.SpinEarnTokens
+import com.example.util.ReferralLinks
 
 @Composable
 fun AuthScreen(
-    isBusy: Boolean,
-    onLogin: (username: String, password: String) -> Unit,
-    onRegister: (username: String, password: String, confirm: String, referral: String) -> Unit,
+    referralBonusPts: Long = 50L,
+    incomingReferralCode: String? = null,
+    onConsumeIncomingReferral: () -> Unit = {},
+    onReferralCodeReady: (String) -> Unit = {},
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
     onOpenAdminPortal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isRegisterMode by rememberSaveable { mutableStateOf(false) }
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var confirmPassword by rememberSaveable { mutableStateOf("") }
     var referralCode by rememberSaveable { mutableStateOf("") }
-    var showPassword by rememberSaveable { mutableStateOf(false) }
+    var errorBanner by remember { mutableStateOf<String?>(null) }
     var ownerTapCount by remember { mutableIntStateOf(0) }
     var lastTapMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(incomingReferralCode) {
+        if (!incomingReferralCode.isNullOrBlank()) {
+            val parsed = ReferralLinks.extractCode(incomingReferralCode)
+            referralCode = parsed
+            onReferralCodeReady(parsed)
+            onConsumeIncomingReferral()
+        }
+    }
 
     val extras = SpinEarnTokens.extras
     val previewPainter = if (LocalInspectionMode.current) {
@@ -102,7 +103,6 @@ fun AuthScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Illustrated Header Banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,12 +123,12 @@ fun AuthScreen(
                             Brush.verticalGradient(
                                 listOf(
                                     Color.Black.copy(alpha = 0.25f),
-                                    extras.heroStart.copy(alpha = 0.85f)
+                                    extras.heroStart.copy(alpha = 0.88f)
                                 )
                             )
                         )
                 )
-                // Discreet owner portal trigger: tap the app title 5 times quickly
+                // Discreet owner trigger: tap title 5 times quickly
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -159,7 +159,6 @@ fun AuthScreen(
                 }
             }
 
-            // Form Card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -172,142 +171,137 @@ fun AuthScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = !isRegisterMode,
-                            onClick = { isRegisterMode = false },
-                            shape = SegmentedButtonDefaults.itemShape(0, 2),
-                            modifier = Modifier.testTag("tab_login")
-                        ) {
-                            Text("Login")
-                        }
-                        SegmentedButton(
-                            selected = isRegisterMode,
-                            onClick = { isRegisterMode = true },
-                            shape = SegmentedButtonDefaults.itemShape(1, 2),
-                            modifier = Modifier.testTag("tab_register")
-                        ) {
-                            Text("Register")
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        label = { Text("Username") },
-                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                        supportingText = if (isRegisterMode) {
-                            { Text("3–50 letters, numbers, or underscores") }
-                        } else null,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_username_input")
+                    Text(
+                        text = "Welcome to SpinEarn",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Sign in with Google to sync your points, 18 games, referrals, and rewards securely across devices.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
 
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Password") },
-                        leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = if (showPassword) "Hide password" else "Show password"
-                                )
-                            }
-                        },
-                        supportingText = if (isRegisterMode) {
-                            { Text("Minimum 6 characters") }
-                        } else null,
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = if (isRegisterMode) ImeAction.Next else ImeAction.Done
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_password_input")
-                    )
-
-                    AnimatedVisibility(visible = isRegisterMode) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            OutlinedTextField(
-                                value = confirmPassword,
-                                onValueChange = { confirmPassword = it },
-                                label = { Text("Confirm Password") },
-                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                                singleLine = true,
-                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Next
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_confirm_password_input")
-                            )
-
-                            OutlinedTextField(
-                                value = referralCode,
-                                onValueChange = { referralCode = it.uppercase() },
-                                label = { Text("Referral Code (Optional)") },
-                                leadingIcon = { Icon(Icons.Rounded.CardGiftcard, contentDescription = null) },
-                                supportingText = { Text("Both you and your friend get +50 bonus pts!") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_referral_input")
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-
-                    Button(
-                        onClick = {
-                            if (isRegisterMode) {
-                                onRegister(username, password, confirmPassword, referralCode)
-                            } else {
-                                onLogin(username, password)
-                            }
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("auth_submit_button"),
-                        shape = RoundedCornerShape(14.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
+                        AuthFeatureChip(
+                            icon = Icons.Rounded.Games,
+                            label = "18 Games",
+                            modifier = Modifier.weight(1f)
+                        )
+                        AuthFeatureChip(
+                            icon = Icons.Rounded.CloudDone,
+                            label = "Cloud Sync",
+                            modifier = Modifier.weight(1f)
+                        )
+                        AuthFeatureChip(
+                            icon = Icons.Rounded.VerifiedUser,
+                            label = "Safe Auth",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = referralCode,
+                        onValueChange = {
+                            referralCode = it
+                            onReferralCodeReady(ReferralLinks.extractCode(it))
+                        },
+                        label = { Text("Referral Code or Link (Optional)") },
+                        leadingIcon = { Icon(Icons.Rounded.CardGiftcard, contentDescription = null) },
+                        supportingText = {
+                            val parsed = ReferralLinks.extractCode(referralCode)
                             Text(
-                                text = if (isRegisterMode) "Create Account" else "Sign In",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                if (referralCode.contains("ref=", ignoreCase = true) && parsed.isNotEmpty()) {
+                                    "Code detected: $parsed • +$referralBonusPts bonus pts each!"
+                                } else {
+                                    "Both you and your friend get +$referralBonusPts bonus pts!"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_referral_input")
+                    )
+
+                    if (!errorBanner.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = extras.dangerContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorBanner!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extras.danger,
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
+
+                    GoogleSignInButton(
+                        label = "Continue with Google",
+                        onAuthSuccess = {
+                            errorBanner = null
+                            val parsed = ReferralLinks.extractCode(referralCode)
+                            if (parsed.length >= 3) onReferralCodeReady(parsed)
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg ->
+                            errorBanner = msg
+                            onAuthError(msg)
+                        }
+                    )
                 }
             }
 
             Text(
-                text = "Your password is protected locally with salted encryption.",
+                text = "Secured by Google Sign-In & Firebase Cloud.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
             )
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun AuthFeatureChip(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
         }
     }
 }

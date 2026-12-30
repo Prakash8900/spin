@@ -311,7 +311,7 @@ fun RedeemScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Admin note: ${req.adminNotes}",
+                                    text = "Note: ${req.adminNotes}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(10.dp)

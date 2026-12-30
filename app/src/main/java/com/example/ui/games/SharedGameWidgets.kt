@@ -1,5 +1,9 @@
 package com.example.ui.games
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,21 +22,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.GameAudioManager
 import com.example.data.RepoResult
 import com.example.ui.formatPoints
 import com.example.ui.theme.SpinEarnTokens
 import java.security.SecureRandom
 import java.util.Locale
+
+val LocalGameAudio = staticCompositionLocalOf<GameAudioManager?> { null }
+val LocalConfettiTrigger = staticCompositionLocalOf<() -> Unit> { {} }
 
 data class CasinoGameActions(
     val startWager: (gameTitle: String, bet: Long, onResult: (RepoResult<Long>) -> Unit) -> Unit,
@@ -92,6 +107,7 @@ fun BetChipBar(
     onBetChange: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val audio = LocalGameAudio.current
     val presets = listOf(10L, 25L, 50L, 100L, 250L)
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -116,20 +132,31 @@ fun BetChipBar(
         ) {
             presets.forEach { amount ->
                 val selected = betPoints == amount
-                val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                val bg by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    label = "bet_chip_bg"
+                )
                 val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(bg)
-                        .clickable(enabled = enabled) { onBetChange(amount) },
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) SpinEarnTokens.extras.gold else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable(enabled = enabled) {
+                            audio?.playTap()
+                            onBetChange(amount)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "$amount",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = fg
                     )
                 }
@@ -137,17 +164,19 @@ fun BetChipBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(SpinEarnTokens.extras.goldContainer)
+                    .border(1.dp, SpinEarnTokens.extras.gold.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                     .clickable(enabled = enabled && userPoints >= 10L) {
+                        audio?.playTap()
                         onBetChange((userPoints / 2L).coerceAtLeast(10L))
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "½",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                     color = SpinEarnTokens.extras.onGoldContainer
                 )
             }
@@ -162,20 +191,55 @@ fun GameStatusBanner(
     modifier: Modifier = Modifier
 ) {
     val extras = SpinEarnTokens.extras
-    val bg = when (isWin) {
-        true -> extras.successContainer
-        false -> extras.dangerContainer
-        null -> MaterialTheme.colorScheme.surfaceVariant
+    val audio = LocalGameAudio.current
+    val confetti = LocalConfettiTrigger.current
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(isWin, text) {
+        when (isWin) {
+            true -> {
+                audio?.playWin()
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                confetti()
+            }
+            false -> {
+                audio?.playLoss()
+            }
+            null -> Unit
+        }
     }
+
+    val scale by animateFloatAsState(
+        targetValue = if (isWin == true) 1.02f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "status_pop"
+    )
+    val bg by animateColorAsState(
+        when (isWin) {
+            true -> extras.successContainer
+            false -> extras.dangerContainer
+            null -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        label = "status_bg"
+    )
     val fg = when (isWin) {
         true -> extras.success
         false -> extras.danger
         null -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val borderColor = when (isWin) {
+        true -> extras.success.copy(alpha = 0.45f)
+        false -> extras.danger.copy(alpha = 0.35f)
+        null -> Color.Transparent
+    }
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = bg,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .border(1.2.dp, borderColor, RoundedCornerShape(16.dp))
     ) {
         Text(
             text = text,
@@ -198,18 +262,19 @@ fun CasinoCardView(
         Box(
             modifier = modifier
                 .size(width = width, height = height)
-                .clip(RoundedCornerShape(12.dp))
+                .shadow(6.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF1E3A8A), Color(0xFF4338CA))
+                        listOf(Color(0xFF172554), Color(0xFF312E81), Color(0xFF4338CA))
                     )
                 )
-                .border(2.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                .border(2.dp, SpinEarnTokens.extras.gold.copy(alpha = 0.75f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "★",
-                fontSize = 26.sp,
+                fontSize = 28.sp,
                 color = SpinEarnTokens.extras.gold
             )
         }
@@ -218,9 +283,12 @@ fun CasinoCardView(
         Box(
             modifier = modifier
                 .size(width = width, height = height)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.White)
-                .border(2.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+                .shadow(6.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color.White, Color(0xFFF8FAFC)))
+                )
+                .border(1.5.dp, Color(0xFFCBD5E1), RoundedCornerShape(14.dp))
                 .padding(8.dp)
         ) {
             Text(
@@ -232,7 +300,7 @@ fun CasinoCardView(
             )
             Text(
                 text = card.suit,
-                fontSize = 28.sp,
+                fontSize = 29.sp,
                 color = textColor,
                 modifier = Modifier.align(Alignment.Center)
             )
@@ -264,15 +332,16 @@ fun DiceBoxView(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White)
-            .border(2.dp, SpinEarnTokens.extras.gold, RoundedCornerShape(16.dp)),
+            .shadow(6.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F5F9))))
+            .border(2.dp, SpinEarnTokens.extras.gold, RoundedCornerShape(18.dp)),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             fontSize = 46.sp,
-            color = Color(0xFF111827)
+            color = Color(0xFF0F172A)
         )
     }
 }
@@ -286,45 +355,60 @@ fun GameStageCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
+        tonalElevation = 2.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Sleek gradient top accent strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(accent, accent.copy(alpha = 0.45f), SpinEarnTokens.extras.gold)
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier.padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = accent.copy(alpha = 0.14f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = accent.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
+                content()
+                Spacer(Modifier.height(2.dp))
             }
-            content()
-            Spacer(Modifier.height(2.dp))
         }
     }
 }

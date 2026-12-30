@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.AddCard
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrendingUp
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CustomAdEntity
 import com.example.data.EconomySettingsEntity
 import com.example.data.GameConfigEntity
 import com.example.data.GameRules
@@ -309,16 +313,33 @@ private fun RevenueMiniTile(
 @Composable
 fun AdminGamesScreen(
     gameConfigs: List<GameConfigEntity>,
+    customAds: List<CustomAdEntity>,
     economy: EconomySettingsEntity,
     totalUserPoints: Long,
     isBusy: Boolean,
     onUpdateGameConfig: (GameConfigEntity, () -> Unit) -> Unit,
     onUpdateEconomySettings: (EconomySettingsEntity, () -> Unit) -> Unit,
+    onSaveCustomAd: (
+        adId: Long,
+        title: String,
+        description: String,
+        sponsorName: String,
+        rewardPtsRaw: String,
+        durationSecRaw: String,
+        ownerRevenueRaw: String,
+        isActive: Boolean,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onToggleCustomAd: (CustomAdEntity, Boolean) -> Unit,
+    onDeleteCustomAd: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extras = SpinEarnTokens.extras
+    var activeSection by rememberSaveable { mutableStateOf("games") }
     var editingGame by remember { mutableStateOf<GameConfigEntity?>(null) }
     var showEconomyDialog by remember { mutableStateOf(false) }
+    var showAdDialog by remember { mutableStateOf(false) }
+    var editingAd by remember { mutableStateOf<CustomAdEntity?>(null) }
 
     val enabledCount = remember(gameConfigs) { gameConfigs.count { it.enabled } }
     val totalOwnerProfitPts = remember(gameConfigs) { gameConfigs.sumOf { it.ownerProfitPts } }
@@ -333,6 +354,26 @@ fun AdminGamesScreen(
                 economy = economy,
                 totalUserPoints = totalUserPoints
             )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = activeSection == "games",
+                    onClick = { activeSection = "games" },
+                    label = { Text("Games (${gameConfigs.size})") },
+                    modifier = Modifier.testTag("admin_games_section_chip")
+                )
+                FilterChip(
+                    selected = activeSection == "ads",
+                    onClick = { activeSection = "ads" },
+                    label = { Text("Ads (${customAds.count { it.isActive }} Live)") },
+                    modifier = Modifier.testTag("admin_ads_section_chip")
+                )
+            }
         }
 
         item {
@@ -353,7 +394,7 @@ fun AdminGamesScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Ref: +${economy.referralBonusPts}p • Daily: +${economy.dailyBonusPts}p • Ad: +${economy.adRewardPts}p (${formatCurrencyInr(economy.adOwnerRevenueInr)}/view)",
+                            text = "Ref: +${economy.referralBonusPts}p • Daily: +${economy.dailyBonusPts}p • Limit: ${economy.dailyAdLimit} ads/day",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -373,27 +414,42 @@ fun AdminGamesScreen(
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Manage All Games ($enabledCount/${gameConfigs.size} Active)",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = "House Profit: ${if (totalOwnerProfitPts >= 0) "+" else ""}${formatPoints(totalOwnerProfitPts)} pts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (totalOwnerProfitPts >= 0) extras.success else extras.danger
-                    )
+        if (activeSection == "ads") {
+            adminAdsItems(
+                ads = customAds,
+                onAddClick = {
+                    editingAd = null
+                    showAdDialog = true
+                },
+                onEditClick = {
+                    editingAd = it
+                    showAdDialog = true
+                },
+                onToggleAd = onToggleCustomAd,
+                onDeleteAd = onDeleteCustomAd
+            )
+        } else {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Manage All Games ($enabledCount/${gameConfigs.size} Active)",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = "House Profit: ${if (totalOwnerProfitPts >= 0) "+" else ""}${formatPoints(totalOwnerProfitPts)} pts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (totalOwnerProfitPts >= 0) extras.success else extras.danger
+                        )
+                    }
                 }
             }
-        }
 
-        if (gameConfigs.isEmpty()) {
+        if (activeSection == "games" && gameConfigs.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Rounded.Casino,
@@ -401,7 +457,7 @@ fun AdminGamesScreen(
                     subtitle = "Game controls for all 18 games are loading."
                 )
             }
-        } else {
+        } else if (activeSection == "games") {
             items(gameConfigs, key = { it.gameId }) { config ->
                 val gameMeta = GameId.entries.firstOrNull { it.name == config.gameId }
                 val accent = gameMeta?.let { Color(it.accentHex) } ?: MaterialTheme.colorScheme.primary
@@ -494,6 +550,7 @@ fun AdminGamesScreen(
                 }
             }
         }
+        }
     }
 
     editingGame?.let { target ->
@@ -514,6 +571,23 @@ fun AdminGamesScreen(
             onDismiss = { showEconomyDialog = false },
             onSave = { updated ->
                 onUpdateEconomySettings(updated) { showEconomyDialog = false }
+            }
+        )
+    }
+
+    if (showAdDialog) {
+        EditCustomAdDialog(
+            initial = editingAd,
+            isBusy = isBusy,
+            onDismiss = {
+                showAdDialog = false
+                editingAd = null
+            },
+            onSave = { adId, title, desc, sponsor, rewardPts, dur, rev, active ->
+                onSaveCustomAd(adId, title, desc, sponsor, rewardPts, dur, rev, active) {
+                    showAdDialog = false
+                    editingAd = null
+                }
             }
         )
     }
@@ -723,7 +797,9 @@ fun AdminTopUpCard(
     onApprove: () -> Unit,
     onReject: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val extras = SpinEarnTokens.extras
+    var copiedUtr by remember(req.topUpId) { mutableStateOf(false) }
     val statusColor = when (req.status) {
         TopUpStatus.APPROVED -> extras.success
         TopUpStatus.REJECTED -> extras.danger
@@ -739,7 +815,7 @@ fun AdminTopUpCard(
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -754,16 +830,71 @@ fun AdminTopUpCard(
             }
             Text(
                 text = "${req.packName}: +${formatPoints(req.pointsAmount)} pts  •  ${formatCurrencyInr(req.priceInr)}",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )
+
+            // Prominent UTR Verification Box
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "UTR / REFERENCE NO",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = req.paymentRef,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    androidx.compose.material3.IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("UTR", req.paymentRef))
+                            copiedUtr = true
+                        },
+                        modifier = Modifier.testTag("copy_utr_${req.topUpId}")
+                    ) {
+                        Icon(
+                            imageVector = if (copiedUtr) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy UTR number",
+                            tint = if (copiedUtr) extras.success else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
             Text(
-                text = "Demo Ref ID: ${req.paymentRef}  •  ${formatDateTime(req.createdAt)}",
-                style = MaterialTheme.typography.bodySmall,
+                text = "Submitted: ${formatDateTime(req.createdAt)}",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (!req.adminNote.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Note: ${req.adminNote}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+            }
+
             if (req.status == TopUpStatus.PENDING) {
-                Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onApprove,
@@ -771,11 +902,12 @@ fun AdminTopUpCard(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag("approve_topup_${req.topUpId}")
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Approve")
+                        Text("Verify & Add", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onReject,
@@ -783,11 +915,12 @@ fun AdminTopUpCard(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag("reject_topup_${req.topUpId}")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Reject")
+                        Text("Reject", maxLines = 1)
                     }
                 }
             }

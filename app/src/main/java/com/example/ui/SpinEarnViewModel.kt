@@ -1,33 +1,43 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActivityLogEntity
+import com.example.data.ActivityType
+import com.example.data.CustomAdEntity
 import com.example.data.EconomySettingsEntity
 import com.example.data.GameConfigEntity
 import com.example.data.GameRules
 import com.example.data.RepoResult
 import com.example.data.ScratchOutcome
 import com.example.data.SlotOutcome
-import com.example.data.SpinEarnDatabase
-import com.example.data.SpinEarnRepository
 import com.example.data.SpinOutcome
 import com.example.data.SupportTicketEntity
 import com.example.data.SupportTicketWithUser
+import com.example.data.TicketStatus
 import com.example.data.TopUpRequestEntity
+import com.example.data.TopUpStatus
 import com.example.data.TopUpWithUser
 import com.example.data.UserEntity
 import com.example.data.WithdrawalEntity
+import com.example.data.WithdrawalStatus
 import com.example.data.WithdrawalWithUser
-import kotlinx.coroutines.flow.map
+import com.example.data.firebase.FirestoreAdminRepository
+import com.example.data.firebase.FirestoreCloudRepository
+import com.example.data.firebase.isAuthorizedAdminUser
+import com.example.util.ReferralLinks
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -65,9 +75,13 @@ data class FeedbackBanner(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class SpinEarnViewModel(application: Application) : AndroidViewModel(application) {
+class SpinEarnViewModel(
+    private val uid: String,
+    private val cloud: FirestoreCloudRepository,
+    pendingReferralCode: String? = null
+) : ViewModel() {
 
-    private val repo = SpinEarnRepository(SpinEarnDatabase.getInstance(application))
+    private val adminRepo = FirestoreAdminRepository(cloud)
 
     private val _appMode = MutableStateFlow(AppMode.USER_APP)
     val appMode: StateFlow<AppMode> = _appMode.asStateFlow()
@@ -90,101 +104,128 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    // --- Session & Auth Flows ---
-    val sessionUserId: StateFlow<Long?> = repo.observeSessionUserId()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    private val _adminVerified = MutableStateFlow(isAuthorizedAdminUser())
+    val adminVerified: StateFlow<Boolean> = _adminVerified.asStateFlow()
 
-    val currentUser: StateFlow<UserEntity?> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeUser(id) else flowOf(null) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    private fun <T> Flow<T>.safeState(defaultValue: T): StateFlow<T> =
+        this.catch { error ->
+            val fsErr = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsErr == null && error is CancellationException) throw error
+            emit(defaultValue)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), defaultValue)
 
-    val userActivities: StateFlow<List<ActivityLogEntity>> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeUserActivities(id) else flowOf(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // --- User Cloud Streams (Scoped strictly to authenticated Google UID) ---
+    val currentUser: StateFlow<UserEntity?> = cloud.observeCurrentUser(uid).safeState(null)
 
-    val userWithdrawals: StateFlow<List<WithdrawalEntity>> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeUserWithdrawals(id) else flowOf(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val userActivities: StateFlow<List<ActivityLogEntity>> =
+        cloud.observeUserActivities(uid).safeState(emptyList())
 
-    val userTickets: StateFlow<List<SupportTicketEntity>> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeUserTickets(id) else flowOf(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val userWithdrawals: StateFlow<List<WithdrawalEntity>> =
+        cloud.observeUserWithdrawals(uid).safeState(emptyList())
 
-    // --- Admin Flows ---
-    val adminConfigured: StateFlow<Boolean?> = repo.observeAdminConfigured()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val userTickets: StateFlow<List<SupportTicketEntity>> =
+        cloud.observeUserTickets(uid).safeState(emptyList())
 
-    val adminLoggedIn: StateFlow<Boolean> = repo.observeAdminLoggedIn()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val userTopUps: StateFlow<List<TopUpRequestEntity>> =
+        cloud.observeUserTopUps(uid).safeState(emptyList())
 
-    val adminUsername: StateFlow<String?> = repo.observeAdminUsername()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val economySettings: StateFlow<EconomySettingsEntity> =
+        cloud.observeEconomySettings(uid).safeState(EconomySettingsEntity(adminQrPath = cloud.localQrPath()))
 
-    val allUsers: StateFlow<List<UserEntity>> = repo.observeAllUsers()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val totalUsers: StateFlow<Int> = repo.observeUserCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    val totalPointsInSystem: StateFlow<Long> = repo.observeTotalPoints()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
-
-    val pendingWithdrawalCount: StateFlow<Int> = repo.observePendingWithdrawalCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    val allWithdrawals: StateFlow<List<WithdrawalWithUser>> = repo.observeAllWithdrawals()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val openTicketCount: StateFlow<Int> = repo.observeOpenTicketCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    val allTickets: StateFlow<List<SupportTicketWithUser>> = repo.observeAllTickets()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    private val _inspectedUserId = MutableStateFlow<Long?>(null)
-    val inspectedUserActivities: StateFlow<List<ActivityLogEntity>> = _inspectedUserId
-        .flatMapLatest { id -> if (id != null) repo.observeUserActivities(id) else flowOf(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // --- Game Configs, Economy, Referrals, Ads & Top-Ups ---
-    val gameConfigsList: StateFlow<List<GameConfigEntity>> = repo.observeAllGameConfigs()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val gameConfigsList: StateFlow<List<GameConfigEntity>> =
+        cloud.observeAllGameConfigs(uid).safeState(
+            GameId.entries.map { GameConfigEntity(gameId = it.name, title = it.title) }
+        )
 
     val gameConfigsMap: StateFlow<Map<String, GameConfigEntity>> = gameConfigsList
         .map { list -> list.associateBy { it.gameId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    val economySettings: StateFlow<EconomySettingsEntity> = repo.observeEconomySettings()
-        .map { it ?: EconomySettingsEntity() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EconomySettingsEntity())
+    val activeCustomAds: StateFlow<List<CustomAdEntity>> =
+        cloud.observeActiveCustomAds(uid).safeState(emptyList())
 
-    val referredUsers: StateFlow<List<UserEntity>> = currentUser
-        .flatMapLatest { user ->
-            if (user != null) repo.observeReferredUsers(user.username) else flowOf(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val referredUsers: StateFlow<List<UserEntity>> =
+        cloud.observeReferredUsers(uid).safeState(emptyList())
 
-    val referralBonusEarned: StateFlow<Long> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeReferralBonusEarned(id) else flowOf(0L) }
+    val referralBonusEarned: StateFlow<Long> = userActivities
+        .map { list -> list.filter { it.activityType == ActivityType.REFERRAL }.sumOf { it.pointsChange } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
-    val adViewsToday: StateFlow<Int> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeAdViewsToday(id) else flowOf(0) }
+    val adViewsToday: StateFlow<Int> = userActivities
+        .map { list ->
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            list.count { it.activityType == ActivityType.AD_REWARD && it.timestamp >= cal.timeInMillis }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val userTopUps: StateFlow<List<TopUpRequestEntity>> = sessionUserId
-        .flatMapLatest { id -> if (id != null) repo.observeUserTopUps(id) else flowOf(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // --- Admin Cloud Streams (Only active when signed in as verified owner email) ---
+    val allUsers: StateFlow<List<UserEntity>> = _adminVerified
+        .flatMapLatest { ok -> if (ok) adminRepo.observeAllUsers() else flowOf(emptyList()) }
+        .safeState(emptyList())
 
-    val allTopUps: StateFlow<List<TopUpWithUser>> = repo.observeAllTopUps()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val pendingTopUpCount: StateFlow<Int> = repo.observePendingTopUpCount()
+    val totalUsers: StateFlow<Int> = allUsers
+        .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val totalPointsInSystem: StateFlow<Long> = allUsers
+        .map { list -> list.sumOf { it.points } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    val allWithdrawals: StateFlow<List<WithdrawalWithUser>> = _adminVerified
+        .flatMapLatest { ok -> if (ok) adminRepo.observeAllWithdrawals() else flowOf(emptyList()) }
+        .safeState(emptyList())
+
+    val pendingWithdrawalCount: StateFlow<Int> = allWithdrawals
+        .map { list -> list.count { it.status == WithdrawalStatus.PENDING } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val allTopUps: StateFlow<List<TopUpWithUser>> = _adminVerified
+        .flatMapLatest { ok -> if (ok) adminRepo.observeAllTopUps() else flowOf(emptyList()) }
+        .safeState(emptyList())
+
+    val pendingTopUpCount: StateFlow<Int> = allTopUps
+        .map { list -> list.count { it.status == TopUpStatus.PENDING } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val allTickets: StateFlow<List<SupportTicketWithUser>> = _adminVerified
+        .flatMapLatest { ok -> if (ok) adminRepo.observeAllTickets() else flowOf(emptyList()) }
+        .safeState(emptyList())
+
+    val openTicketCount: StateFlow<Int> = allTickets
+        .map { list -> list.count { it.status == TicketStatus.OPEN } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val allCustomAds: StateFlow<List<CustomAdEntity>> = _adminVerified
+        .flatMapLatest { ok -> if (ok) adminRepo.observeAllCustomAds() else flowOf(emptyList()) }
+        .safeState(emptyList())
+
+    private val _inspectedUserId = MutableStateFlow<Long?>(null)
+    val inspectedUserActivities: StateFlow<List<ActivityLogEntity>> = _inspectedUserId
+        .flatMapLatest { id -> if (id != null && _adminVerified.value) adminRepo.observeInspectedUserActivities(id) else flowOf(emptyList()) }
+        .safeState(emptyList())
 
     init {
         viewModelScope.launch {
-            repo.ensureDefaultsSeeded(GameId.entries.map { it.name to it.title })
+            cloud.ensureUserProfileExists(pendingReferralCode)
+            if (isAuthorizedAdminUser()) {
+                _adminVerified.value = true
+                adminRepo.ensureAdminDefaultsSeeded()
+            }
+        }
+    }
+
+    fun refreshAdminStatus() {
+        val ok = isAuthorizedAdminUser()
+        _adminVerified.value = ok
+        if (ok) {
+            viewModelScope.launch { adminRepo.ensureAdminDefaultsSeeded() }
         }
     }
 
@@ -192,12 +233,13 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         _feedback.value = null
     }
 
-    private fun postMessage(msg: String, isError: Boolean) {
+    fun postMessage(msg: String, isError: Boolean) {
         _feedback.value = FeedbackBanner(msg, isError)
     }
 
     // --- Navigation Helpers ---
     fun openAdminPortal() {
+        refreshAdminStatus()
         _feedback.value = null
         _appMode.value = AppMode.ADMIN_PORTAL
     }
@@ -242,100 +284,34 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         return user.lastDailyBonusClaimed == null || user.lastDailyBonusClaimed < today
     }
 
-    // --- User Auth ---
-    fun loginUser(username: String, password: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.loginUser(username, password)) {
-                is RepoResult.Success -> {
-                    _selectedUserTab.value = UserTab.HOME
-                    postMessage(res.message, false)
-                }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun registerUser(
-        username: String,
-        password: String,
-        confirmPassword: String,
-        referralCode: String
-    ) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.registerUser(username, password, confirmPassword, referralCode)) {
-                is RepoResult.Success -> {
-                    _selectedUserTab.value = UserTab.HOME
-                    postMessage(res.message, false)
-                }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun logoutUser() {
-        viewModelScope.launch {
-            repo.logoutUser()
-            _selectedUserTab.value = UserTab.HOME
-            postMessage("Logged out successfully.", false)
-        }
-    }
-
-    fun changePassword(
-        currentPassword: String,
-        newPassword: String,
-        confirmPassword: String,
-        onSuccess: () -> Unit
-    ) {
-        val userId = sessionUserId.value ?: return
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.changeUserPassword(userId, currentPassword, newPassword, confirmPassword)) {
-                is RepoResult.Success -> {
-                    postMessage(res.message, false)
-                    onSuccess()
-                }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
     // --- Mini-Games ---
     fun spinWheel(onResult: (RepoResult<SpinOutcome>) -> Unit) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
-            val res = repo.spinWheel(userId)
+            val res = cloud.spinWheel()
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
     }
 
     fun playSlots(onResult: (RepoResult<SlotOutcome>) -> Unit) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
-            val res = repo.playSlots(userId)
+            val res = cloud.playSlots()
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
     }
 
     fun scratchCard(onResult: (RepoResult<ScratchOutcome>) -> Unit) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
-            val res = repo.scratchCard(userId)
+            val res = cloud.scratchCard()
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
     }
 
     fun startWager(gameTitle: String, betPoints: Long, onResult: (RepoResult<Long>) -> Unit) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
-            val res = repo.startWager(userId, gameTitle, betPoints)
+            val res = cloud.startWager(gameTitle, betPoints)
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
@@ -347,9 +323,8 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         detail: String,
         onResult: (RepoResult<Long>) -> Unit = {}
     ) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
-            val res = repo.creditGameWin(userId, gameTitle, winPoints, detail)
+            val res = cloud.creditGameWin(gameTitle, winPoints, detail)
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
@@ -362,19 +337,17 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         detail: String,
         onResult: (RepoResult<Long>) -> Unit
     ) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
-            val res = repo.settleInstantGame(userId, gameTitle, betPoints, payoutPoints, detail)
+            val res = cloud.settleInstantGame(gameTitle, betPoints, payoutPoints, detail)
             onResult(res)
             if (res is RepoResult.Error) postMessage(res.message, true)
         }
     }
 
     fun claimDailyBonus() {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.claimDailyBonus(userId)) {
+            when (val res = cloud.claimDailyBonus()) {
                 is RepoResult.Success -> postMessage(res.message, false)
                 is RepoResult.Error -> postMessage(res.message, true)
             }
@@ -382,9 +355,8 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Withdrawals & Support ---
+    // --- Withdrawals, Support, Referral, Ads & Top-Ups ---
     fun requestWithdrawal(amountRaw: String, method: String, details: String, onSuccess: () -> Unit) {
-        val userId = sessionUserId.value ?: return
         val amount = amountRaw.trim().toLongOrNull()
         if (amount == null || amount <= 0) {
             postMessage("Enter a valid point amount.", true)
@@ -392,7 +364,7 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.requestWithdrawal(userId, amount, method, details)) {
+            when (val res = cloud.requestWithdrawal(amount, method, details)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
@@ -404,10 +376,69 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun submitSupportTicket(subject: String, message: String, onSuccess: () -> Unit) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.submitSupportTicket(userId, subject, message)) {
+            when (val res = cloud.submitSupportTicket(subject, message)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun applyLateReferralCode(rawCode: String, onSuccess: () -> Unit = {}) {
+        val code = ReferralLinks.extractCode(rawCode)
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = cloud.applyLateReferralCode(code)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun claimRewardedAd() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = cloud.claimRewardedAd()) {
+                is RepoResult.Success -> postMessage(res.message, false)
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun claimCustomAdReward(adId: Long, onEarned: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = cloud.claimCustomAdReward(adId)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onEarned(res.data)
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun requestPointTopUp(
+        packName: String,
+        pointsAmount: Long,
+        priceInr: Double,
+        referenceId: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = cloud.requestPointTopUp(packName, pointsAmount, priceInr, referenceId)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
@@ -419,45 +450,10 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- Admin Actions ---
-    fun setupAdminAccount(username: String, password: String, confirmPassword: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.setupAdminAccount(username, password, confirmPassword)) {
-                is RepoResult.Success -> {
-                    _selectedAdminTab.value = AdminTab.OVERVIEW
-                    postMessage(res.message, false)
-                }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun loginAdmin(username: String, password: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.loginAdmin(username, password)) {
-                is RepoResult.Success -> {
-                    _selectedAdminTab.value = AdminTab.OVERVIEW
-                    postMessage(res.message, false)
-                }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun logoutAdmin() {
-        viewModelScope.launch {
-            repo.logoutAdmin()
-            postMessage("Admin signed out.", false)
-        }
-    }
-
     fun processWithdrawal(withdrawalId: Long, approve: Boolean, reason: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.processWithdrawal(withdrawalId, approve, reason)) {
+            when (val res = adminRepo.processWithdrawal(withdrawalId, approve, reason)) {
                 is RepoResult.Success -> postMessage(res.message, false)
                 is RepoResult.Error -> postMessage(res.message, true)
             }
@@ -483,7 +479,7 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.adminAdjustUser(userId, delta, spins, tokens, scratch)) {
+            when (val res = adminRepo.adjustUserAccount(userId, delta, spins, tokens, scratch)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
@@ -497,7 +493,7 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
     fun replyTicket(ticketId: Long, reply: String, markResolved: Boolean, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.replyAndResolveTicket(ticketId, reply, markResolved)) {
+            when (val res = adminRepo.replyTicket(ticketId, reply, markResolved)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
@@ -508,27 +504,10 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Referral, Rewarded Ad & Top-Up Actions ---
-    fun applyLateReferralCode(code: String, onSuccess: () -> Unit = {}) {
-        val userId = sessionUserId.value ?: return
+    fun processTopUpRequest(topUpId: Long, approve: Boolean, adminNote: String = "") {
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.applyLateReferralCode(userId, code)) {
-                is RepoResult.Success -> {
-                    postMessage(res.message, false)
-                    onSuccess()
-                }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun claimRewardedAd() {
-        val userId = sessionUserId.value ?: return
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.claimRewardedAd(userId)) {
+            when (val res = adminRepo.processTopUpRequest(topUpId, approve, adminNote)) {
                 is RepoResult.Success -> postMessage(res.message, false)
                 is RepoResult.Error -> postMessage(res.message, true)
             }
@@ -536,32 +515,20 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun requestPointTopUp(
-        packName: String,
-        pointsAmount: Long,
-        priceInr: Double,
-        referenceId: String,
+    fun updatePaymentSettings(
+        upiId: String,
+        payeeName: String,
+        qrPath: String?,
+        paymentNote: String,
         onSuccess: () -> Unit = {}
     ) {
-        val userId = sessionUserId.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.requestPointTopUp(userId, packName, pointsAmount, priceInr, referenceId)) {
+            when (val res = adminRepo.updatePaymentSettings(upiId, payeeName, qrPath, paymentNote)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
                 }
-                is RepoResult.Error -> postMessage(res.message, true)
-            }
-            _isBusy.value = false
-        }
-    }
-
-    fun processTopUpRequest(topUpId: Long, approve: Boolean) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            when (val res = repo.processTopUpRequest(topUpId, approve)) {
-                is RepoResult.Success -> postMessage(res.message, false)
                 is RepoResult.Error -> postMessage(res.message, true)
             }
             _isBusy.value = false
@@ -571,7 +538,7 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
     fun updateGameConfig(config: GameConfigEntity, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.updateGameConfig(config)) {
+            when (val res = adminRepo.updateGameConfig(config)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
@@ -585,7 +552,7 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
     fun updateEconomySettings(settings: EconomySettingsEntity, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _isBusy.value = true
-            when (val res = repo.updateEconomySettings(settings)) {
+            when (val res = adminRepo.updateEconomySettings(settings)) {
                 is RepoResult.Success -> {
                     postMessage(res.message, false)
                     onSuccess()
@@ -593,6 +560,55 @@ class SpinEarnViewModel(application: Application) : AndroidViewModel(application
                 is RepoResult.Error -> postMessage(res.message, true)
             }
             _isBusy.value = false
+        }
+    }
+
+    fun saveCustomAd(
+        adId: Long,
+        title: String,
+        description: String,
+        sponsorName: String,
+        rewardPtsRaw: String,
+        durationSecRaw: String,
+        ownerRevenueRaw: String,
+        isActive: Boolean,
+        onSuccess: () -> Unit
+    ) {
+        val rewardPts = rewardPtsRaw.trim().toLongOrNull()
+        val durationSec = durationSecRaw.trim().toIntOrNull()
+        val ownerRev = ownerRevenueRaw.trim().toDoubleOrNull()
+        if (rewardPts == null || durationSec == null || ownerRev == null) {
+            postMessage("Enter valid numbers for reward, duration, and revenue.", true)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            when (val res = adminRepo.saveCustomAd(adId, title, description, sponsorName, rewardPts, durationSec, ownerRev, isActive)) {
+                is RepoResult.Success -> {
+                    postMessage(res.message, false)
+                    onSuccess()
+                }
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun toggleCustomAd(ad: CustomAdEntity, active: Boolean) {
+        viewModelScope.launch {
+            when (val res = adminRepo.toggleCustomAd(ad, active)) {
+                is RepoResult.Success -> postMessage(res.message, false)
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
+        }
+    }
+
+    fun deleteCustomAd(adId: Long) {
+        viewModelScope.launch {
+            when (val res = adminRepo.deleteCustomAd(adId)) {
+                is RepoResult.Success -> postMessage(res.message, false)
+                is RepoResult.Error -> postMessage(res.message, true)
+            }
         }
     }
 }

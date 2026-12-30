@@ -14,9 +14,10 @@ import androidx.room.RoomDatabase
         AppConfigEntity::class,
         GameConfigEntity::class,
         EconomySettingsEntity::class,
-        TopUpRequestEntity::class
+        TopUpRequestEntity::class,
+        CustomAdEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class SpinEarnDatabase : RoomDatabase() {

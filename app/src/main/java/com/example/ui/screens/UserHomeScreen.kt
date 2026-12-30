@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -62,8 +66,11 @@ import com.example.ui.GameMode
 import com.example.ui.components.ActivityRow
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatTile
+import androidx.compose.runtime.remember
 import com.example.ui.formatInr
 import com.example.ui.formatPoints
+import com.example.ui.games.LocalConfettiTrigger
+import com.example.ui.games.LocalGameAudio
 import com.example.ui.theme.SpinEarnTokens
 
 @Composable
@@ -71,17 +78,22 @@ fun UserHomeScreen(
     user: UserEntity,
     recentActivities: List<ActivityLogEntity>,
     economy: EconomySettingsEntity,
+    activeAdsCount: Int = 0,
     canClaimBonus: Boolean,
     isBusy: Boolean,
     onClaimDailyBonus: () -> Unit,
     onOpenGame: (GameMode) -> Unit,
     onOpenGameById: (GameId) -> Unit,
     onOpenAllGames: () -> Unit,
+    onOpenWatchAds: () -> Unit = {},
     onOpenRefer: () -> Unit,
     onViewAllHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extras = SpinEarnTokens.extras
+    val audio = LocalGameAudio.current
+    val triggerConfetti = LocalConfettiTrigger.current
+    val hotGames = remember { GameId.entries.filter { it.isHot } }
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_hero_banner)
     } else null
@@ -174,7 +186,10 @@ fun UserHomeScreen(
                             )
                         }
                         Button(
-                            onClick = { onOpenGame(GameMode.SPIN) },
+                            onClick = {
+                                audio?.playTap()
+                                onOpenGame(GameMode.SPIN)
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = extras.gold,
                                 contentColor = Color(0xFF2B1B00)
@@ -274,13 +289,191 @@ fun UserHomeScreen(
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        onClick = onClaimDailyBonus,
+                        onClick = {
+                            audio?.playCoin()
+                            triggerConfetti()
+                            onClaimDailyBonus()
+                        },
                         enabled = canClaimBonus && !isBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = extras.success),
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.testTag("claim_daily_bonus_button")
                     ) {
                         Text(if (canClaimBonus) "Claim" else "Done")
+                    }
+                }
+            }
+        }
+
+        // Watch Sponsor Ads Shortcut Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = extras.goldContainer,
+                border = BorderStroke(1.dp, extras.gold.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable {
+                        audio?.playTap()
+                        onOpenWatchAds()
+                    }
+                    .testTag("home_watch_ads_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(extras.gold.copy(alpha = 0.25f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OndemandVideo,
+                            contentDescription = null,
+                            tint = extras.onGoldContainer,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Watch Ads & Earn",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (activeAdsCount > 0) {
+                                "$activeAdsCount sponsor clip${if (activeAdsCount == 1) "" else "s"} live • Instant bonus points"
+                            } else {
+                                "Watch short clips to earn bonus points"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Open Watch Ads",
+                        tint = extras.onGoldContainer
+                    )
+                }
+            }
+        }
+
+        // Featured Hot Games Carousel
+        if (hotGames.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = extras.danger,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Trending Now",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        Text(
+                            text = "HOT",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = extras.danger
+                        )
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp)
+                    ) {
+                        items(hotGames, key = { it.name }) { game ->
+                            val accent = Color(game.accentHex)
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Transparent,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .width(142.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        audio?.playTap()
+                                        onOpenGameById(game)
+                                    }
+                                    .testTag("home_hot_${game.name.lowercase()}")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    accent,
+                                                    accent.copy(alpha = 0.78f)
+                                                )
+                                            )
+                                        )
+                                        .padding(14.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.22f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = game.icon,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = Color.White.copy(alpha = 0.22f)
+                                            ) {
+                                                Text(
+                                                    text = "HOT",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Column {
+                                            Text(
+                                                text = game.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = game.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.85f),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -301,7 +494,10 @@ fun UserHomeScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 TextButton(
-                    onClick = onOpenAllGames,
+                    onClick = {
+                        audio?.playTap()
+                        onOpenAllGames()
+                    },
                     modifier = Modifier.testTag("home_explore_all_games_button")
                 ) {
                     Text("Explore All")
@@ -454,12 +650,17 @@ private fun GameShortcutCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val audio = LocalGameAudio.current
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+            .clickable {
+                audio?.playTap()
+                onClick()
+            },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.2f)),
         tonalElevation = 1.dp,
         shadowElevation = 2.dp
     ) {

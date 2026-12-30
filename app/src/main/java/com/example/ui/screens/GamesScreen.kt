@@ -107,6 +107,8 @@ import com.example.ui.games.DragonTigerGame
 import com.example.ui.games.HiLoGame
 import com.example.ui.games.KenoGame
 import com.example.ui.games.LimboGame
+import com.example.ui.games.LocalConfettiTrigger
+import com.example.ui.games.LocalGameAudio
 import com.example.ui.games.MinesGame
 import com.example.ui.games.PlinkoGame
 import com.example.ui.games.RouletteGame
@@ -360,18 +362,27 @@ private fun GamesArcadeHub(
             modifier = Modifier.fillMaxSize()
         ) {
             items(games, key = { it.name }) { game ->
+                val audio = LocalGameAudio.current
                 val cfg = gameConfigs[game.name]
                 val isEnabled = cfg?.enabled ?: true
                 val accent = if (isEnabled) Color(game.accentHex) else MaterialTheme.colorScheme.outline
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = if (isEnabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    tonalElevation = if (isEnabled) 1.dp else 0.dp,
-                    shadowElevation = if (isEnabled) 2.dp else 0.dp,
+                    tonalElevation = if (isEnabled) 2.dp else 0.dp,
+                    shadowElevation = if (isEnabled) 4.dp else 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { onLaunchGame(game) }
+                        .border(
+                            width = if (isEnabled && game.isHot) 1.5.dp else 1.dp,
+                            color = if (isEnabled && game.isHot) accent.copy(alpha = 0.45f) else accent.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable {
+                            audio?.playTap()
+                            onLaunchGame(game)
+                        }
                         .testTag("game_card_${game.name.lowercase()}")
                 ) {
                     Column(
@@ -483,6 +494,8 @@ private fun SpinWheelGameView(
     onSpinWheel: ((RepoResult<SpinOutcome>) -> Unit) -> Unit
 ) {
     val extras = SpinEarnTokens.extras
+    val audio = LocalGameAudio.current
+    val triggerConfetti = LocalConfettiTrigger.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val rotation = remember { Animatable(0f) }
@@ -673,6 +686,12 @@ private fun SpinWheelGameView(
                                     val deltaMod = ((desiredMod - currentMod) + 360f) % 360f
                                     val target = rotation.value + (360f * 6f) + deltaMod
 
+                                    val tickJob = launch {
+                                        repeat(14) { step ->
+                                            audio?.playSpinTick()
+                                            delay((120L + step * 16L).coerceAtMost(320L))
+                                        }
+                                    }
                                     rotation.animateTo(
                                         targetValue = target,
                                         animationSpec = tween(
@@ -680,7 +699,14 @@ private fun SpinWheelGameView(
                                             easing = CubicBezierEasing(0.18f, 0.85f, 0.25f, 1f)
                                         )
                                     )
+                                    tickJob.cancel()
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (data.prizeWon >= 50L) {
+                                        audio?.playBigWin()
+                                    } else {
+                                        audio?.playWin()
+                                    }
+                                    triggerConfetti()
                                     lastPrize = data.prizeWon
                                     resultText = data.message
                                     isSpinning = false
@@ -717,6 +743,8 @@ private fun SlotMachineGameView(
     onPlaySlots: ((RepoResult<SlotOutcome>) -> Unit) -> Unit
 ) {
     val extras = SpinEarnTokens.extras
+    val audio = LocalGameAudio.current
+    val triggerConfetti = LocalConfettiTrigger.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var reelValues by remember { mutableStateOf(listOf("🍒", "⭐", "７")) }
@@ -824,10 +852,11 @@ private fun SlotMachineGameView(
                             is RepoResult.Success -> {
                                 val data = outcome.data
                                 scope.launch {
-                                    repeat(12) {
+                                    repeat(12) { idx ->
                                         reelValues = List(3) {
                                             GameRules.slotSymbols[Random.nextInt(GameRules.slotSymbols.size)]
                                         }
+                                        if (idx % 2 == 0) audio?.playSpinTick()
                                         delay(75)
                                     }
                                     reelValues = data.reels
@@ -835,6 +864,10 @@ private fun SlotMachineGameView(
                                     resultText = data.message
                                     if (wonLast) {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (data.winPoints >= 100L) audio?.playBigWin() else audio?.playWin()
+                                        triggerConfetti()
+                                    } else {
+                                        audio?.playLoss()
                                     }
                                     isSpinning = false
                                 }
@@ -904,6 +937,8 @@ private fun ScratchCardGameView(
     onScratchCard: ((RepoResult<ScratchOutcome>) -> Unit) -> Unit
 ) {
     val extras = SpinEarnTokens.extras
+    val audio = LocalGameAudio.current
+    val triggerConfetti = LocalConfettiTrigger.current
     val haptic = LocalHapticFeedback.current
     val scratchPoints = remember { mutableStateListOf<Offset>() }
     var isLoading by remember { mutableStateOf(false) }
@@ -923,6 +958,12 @@ private fun ScratchCardGameView(
                     revealed = true
                     statusText = outcome.data.message
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (outcome.data.prizeWon > 0L) {
+                        audio?.playWin()
+                        triggerConfetti()
+                    } else {
+                        audio?.playLoss()
+                    }
                 }
                 is RepoResult.Error -> {
                     statusText = outcome.message

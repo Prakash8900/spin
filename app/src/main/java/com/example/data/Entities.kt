@@ -241,7 +241,15 @@ data class EconomySettingsEntity(
     @ColumnInfo(name = "total_game_wagered_pts")
     val totalGameWageredPts: Long = 0L,
     @ColumnInfo(name = "total_game_paid_pts")
-    val totalGamePaidPts: Long = 0L
+    val totalGamePaidPts: Long = 0L,
+    @ColumnInfo(name = "admin_upi_id")
+    val adminUpiId: String = "spinearn@upi",
+    @ColumnInfo(name = "admin_upi_name")
+    val adminUpiName: String = "SpinEarn Rewards",
+    @ColumnInfo(name = "admin_qr_path")
+    val adminQrPath: String? = null,
+    @ColumnInfo(name = "payment_note")
+    val paymentNote: String = "Pay exact amount via any UPI app and submit the 12-digit UTR number for quick verification."
 )
 
 @Entity(
@@ -271,6 +279,8 @@ data class TopUpRequestEntity(
     @ColumnInfo(name = "payment_ref")
     val paymentRef: String,
     val status: String = TopUpStatus.PENDING,
+    @ColumnInfo(name = "admin_note")
+    val adminNote: String? = null,
     @ColumnInfo(name = "created_at")
     val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "processed_at")
@@ -286,6 +296,7 @@ data class TopUpWithUser(
     @ColumnInfo(name = "price_inr") val priceInr: Double,
     @ColumnInfo(name = "payment_ref") val paymentRef: String,
     val status: String,
+    @ColumnInfo(name = "admin_note") val adminNote: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long
 )
 
@@ -295,3 +306,25 @@ object TopUpStatus {
     const val REJECTED = "rejected"
 }
 
+@Entity(tableName = "custom_ads")
+data class CustomAdEntity(
+    @PrimaryKey(autoGenerate = true)
+    @ColumnInfo(name = "ad_id")
+    val adId: Long = 0,
+    val title: String,
+    val description: String,
+    @ColumnInfo(name = "sponsor_name")
+    val sponsorName: String,
+    @ColumnInfo(name = "reward_pts")
+    val rewardPts: Long = 15L,
+    @ColumnInfo(name = "duration_sec")
+    val durationSec: Int = 5,
+    @ColumnInfo(name = "owner_revenue_inr")
+    val ownerRevenueInr: Double = 0.50,
+    @ColumnInfo(name = "is_active")
+    val isActive: Boolean = true,
+    @ColumnInfo(name = "total_views")
+    val totalViews: Long = 0L,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long = System.currentTimeMillis()
+)

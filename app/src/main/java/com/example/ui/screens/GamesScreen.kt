@@ -5,7 +5,13 @@ import android.graphics.Typeface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -98,8 +106,14 @@ import java.util.Locale
 import com.example.ui.formatPoints
 import com.example.ui.games.AndarBaharGame
 import com.example.ui.games.BlackjackGame
+import com.example.ui.games.CasinoActionButton
 import com.example.ui.games.CasinoGameActions
+import com.example.ui.games.CasinoPalette
 import com.example.ui.games.CoinFlipGame
+import com.example.ui.games.GameStageCard
+import com.example.ui.games.GameStatusBanner
+import com.example.ui.games.HistoryBead
+import com.example.ui.games.HistoryBeadRow
 import com.example.ui.games.ColorPredictionGame
 import com.example.ui.games.CrashAviatorGame
 import com.example.ui.games.DiceRollGame
@@ -493,247 +507,370 @@ private fun SpinWheelGameView(
     user: UserEntity,
     onSpinWheel: ((RepoResult<SpinOutcome>) -> Unit) -> Unit
 ) {
-    val extras = SpinEarnTokens.extras
     val audio = LocalGameAudio.current
     val triggerConfetti = LocalConfettiTrigger.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val rotation = remember { Animatable(0f) }
+    val pointerBounce = remember { Animatable(0f) }
     var isSpinning by remember { mutableStateOf(false) }
-    var resultText by remember { mutableStateOf("Tap Spin Now to try your luck!") }
+    var resultText by remember { mutableStateOf("Tap SPIN to test your fortune!") }
     var lastPrize by remember { mutableStateOf<Long?>(null) }
+    val spinHistory = remember { mutableStateListOf<HistoryBead>() }
+
+    val bulbTransition = rememberInfiniteTransition(label = "wheel_bulbs")
+    val bulbPhase by bulbTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isSpinning) 260 else 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "bulb_phase"
+    )
 
     val segments = GameRules.wheelSegments
     val sweepAngle = 360f / segments.size
 
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
+    GameStageCard(
+        title = "Fortune Wheel",
+        subtitle = "Daily lucky spin • Up to 100 pts jackpot",
+        badge = "${user.spinsLeft} SPINS",
+        accent = CasinoPalette.GoldMid
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        HistoryBeadRow(
+            beads = spinHistory,
+            emptyHint = "RECENT WHEEL WINS"
+        )
+
+        // Wheel Cabinet Stage with Chasing Bulbs
+        Box(
+            modifier = Modifier
+                .size(298.dp)
+                .padding(top = 6.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Spin Wheel", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "Balance: ${formatPoints(user.points)} pts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = "${user.spinsLeft} spins left",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            // Wheel Canvas with Top Pointer
-            Box(
-                modifier = Modifier
-                    .size(286.dp)
-                    .padding(top = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .size(264.dp)
-                        .testTag("spin_wheel_canvas")
-                ) {
-                    val diameter = size.minDimension
-                    val radius = diameter / 2f
-                    val center = Offset(size.width / 2f, size.height / 2f)
-
-                    // Outer dark bezel
-                    drawCircle(
-                        color = Color(0xFF161D3A),
-                        radius = radius,
-                        center = center
-                    )
-
-                    val wheelRadius = radius - 14f
-                    val topLeft = Offset(center.x - wheelRadius, center.y - wheelRadius)
-                    val arcSize = Size(wheelRadius * 2f, wheelRadius * 2f)
-
-                    rotate(degrees = rotation.value, pivot = center) {
-                        segments.forEachIndexed { idx, seg ->
-                            val startAngle = idx * sweepAngle
-                            drawArc(
-                                color = Color(seg.colorHex),
-                                startAngle = startAngle,
-                                sweepAngle = sweepAngle,
-                                useCenter = true,
-                                topLeft = topLeft,
-                                size = arcSize
-                            )
-                            drawArc(
-                                color = Color.White,
-                                startAngle = startAngle,
-                                sweepAngle = sweepAngle,
-                                useCenter = true,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = Stroke(width = 4f)
-                            )
-
-                            // Segment Prize Label
-                            val midAngleDeg = startAngle + sweepAngle / 2f
-                            val midAngleRad = midAngleDeg * PI / 180.0
-                            val textDist = wheelRadius * 0.67f
-                            val tx = center.x + (textDist * cos(midAngleRad)).toFloat()
-                            val ty = center.y + (textDist * sin(midAngleRad)).toFloat()
-
-                            drawContext.canvas.nativeCanvas.apply {
-                                save()
-                                translate(tx, ty)
-                                rotate(midAngleDeg + 90f)
-                                val paint = Paint().apply {
-                                    color = android.graphics.Color.WHITE
-                                    textAlign = Paint.Align.CENTER
-                                    textSize = 40f
-                                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                                    isAntiAlias = true
-                                    setShadowLayer(4f, 0f, 2f, android.graphics.Color.argb(120, 0, 0, 0))
-                                }
-                                drawText(seg.label, 0f, 14f, paint)
-                                restore()
-                            }
-                        }
-                    }
-
-                    // Rim light bulbs
-                    for (i in 0 until 18) {
-                        val angleRad = (i * 20.0) * PI / 180.0
-                        val bx = center.x + ((radius - 7f) * cos(angleRad)).toFloat()
-                        val by = center.y + ((radius - 7f) * sin(angleRad)).toFloat()
-                        drawCircle(
-                            color = if (i % 2 == 0) Color(0xFFFFD54F) else Color.White,
-                            radius = 4.5f,
-                            center = Offset(bx, by)
+            // Ambient outer spotlight glow
+            Canvas(modifier = Modifier.size(296.dp)) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            CasinoPalette.GoldMid.copy(alpha = if (isSpinning) 0.40f else 0.20f),
+                            Color.Transparent
                         )
-                    }
-
-                    // Center hub
-                    drawCircle(color = Color.White, radius = 34f, center = center)
-                    drawCircle(color = Color(0xFF161D3A), radius = 26f, center = center)
-                    drawCircle(color = Color(0xFFF5A623), radius = 14f, center = center)
-                }
-
-                // Top Pointer Triangle pointing down at 270° (12 o'clock)
-                Canvas(
-                    modifier = Modifier
-                        .size(width = 36.dp, height = 32.dp)
-                        .align(Alignment.TopCenter)
-                ) {
-                    val path = Path().apply {
-                        moveTo(size.width / 2f, size.height)
-                        lineTo(0f, 0f)
-                        lineTo(size.width, 0f)
-                        close()
-                    }
-                    drawPath(path, color = Color(0xFFF5A623))
-                    drawPath(path, color = Color(0xFF161D3A), style = Stroke(width = 4f))
-                }
-            }
-
-            // Result Pill
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (lastPrize != null) extras.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = resultText,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (lastPrize != null) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                    ),
+                    radius = size.minDimension / 2f
                 )
             }
 
-            Button(
-                onClick = {
-                    if (isSpinning || user.spinsLeft <= 0) return@Button
-                    isSpinning = true
-                    lastPrize = null
-                    resultText = "Spinning..."
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSpinWheel { outcome ->
-                        when (outcome) {
-                            is RepoResult.Success -> {
-                                val data = outcome.data
-                                scope.launch {
-                                    // Align winning segment center with top pointer (270 degrees)
-                                    val segCenter = data.winningIndex * sweepAngle + sweepAngle / 2f
-                                    val desiredMod = ((270f - segCenter) % 360f + 360f) % 360f
-                                    val currentMod = ((rotation.value % 360f) + 360f) % 360f
-                                    val deltaMod = ((desiredMod - currentMod) + 360f) % 360f
-                                    val target = rotation.value + (360f * 6f) + deltaMod
+            Canvas(
+                modifier = Modifier
+                    .size(274.dp)
+                    .testTag("spin_wheel_canvas")
+            ) {
+                val diameter = size.minDimension
+                val radius = diameter / 2f
+                val center = Offset(size.width / 2f, size.height / 2f)
 
-                                    val tickJob = launch {
-                                        repeat(14) { step ->
-                                            audio?.playSpinTick()
-                                            delay((120L + step * 16L).coerceAtMost(320L))
+                // Deep drop shadow ring
+                drawCircle(color = Color.Black.copy(alpha = 0.55f), radius = radius, center = Offset(center.x, center.y + 5f))
+
+                // Outer brushed-gold metallic bezel
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        listOf(
+                            Color(0xFFB45309),
+                            Color(0xFFFFE58F),
+                            Color(0xFFD97706),
+                            Color(0xFFFFF3C4),
+                            Color(0xFF92400E),
+                            Color(0xFFB45309)
+                        )
+                    ),
+                    radius = radius,
+                    center = center
+                )
+                drawCircle(color = Color(0xFF14182D), radius = radius - 6f, center = center)
+
+                val wheelRadius = radius - 22f
+                val topLeft = Offset(center.x - wheelRadius, center.y - wheelRadius)
+                val arcSize = Size(wheelRadius * 2f, wheelRadius * 2f)
+
+                rotate(degrees = rotation.value, pivot = center) {
+                    segments.forEachIndexed { idx, seg ->
+                        val startAngle = idx * sweepAngle
+                        val baseColor = Color(seg.colorHex)
+                        val lighter = Color(
+                            red = (baseColor.red * 1.25f).coerceAtMost(1f),
+                            green = (baseColor.green * 1.25f).coerceAtMost(1f),
+                            blue = (baseColor.blue * 1.25f).coerceAtMost(1f),
+                            alpha = 1f
+                        )
+                        drawArc(
+                            brush = Brush.radialGradient(
+                                colors = listOf(lighter, baseColor),
+                                center = center,
+                                radius = wheelRadius
+                            ),
+                            startAngle = startAngle,
+                            sweepAngle = sweepAngle,
+                            useCenter = true,
+                            topLeft = topLeft,
+                            size = arcSize
+                        )
+                        drawArc(
+                            color = CasinoPalette.GoldLight.copy(alpha = 0.65f),
+                            startAngle = startAngle,
+                            sweepAngle = sweepAngle,
+                            useCenter = true,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = 3f)
+                        )
+
+                        // Segment prize label
+                        val midAngleDeg = startAngle + sweepAngle / 2f
+                        val midAngleRad = midAngleDeg * PI / 180.0
+                        val textDist = wheelRadius * 0.66f
+                        val tx = center.x + (textDist * cos(midAngleRad)).toFloat()
+                        val ty = center.y + (textDist * sin(midAngleRad)).toFloat()
+
+                        drawContext.canvas.nativeCanvas.apply {
+                            save()
+                            translate(tx, ty)
+                            rotate(midAngleDeg + 90f)
+                            val paint = Paint().apply {
+                                color = android.graphics.Color.WHITE
+                                textAlign = Paint.Align.CENTER
+                                textSize = 39f
+                                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                                isAntiAlias = true
+                                setShadowLayer(6f, 0f, 3f, android.graphics.Color.argb(180, 0, 0, 0))
+                            }
+                            drawText(seg.label, 0f, 13f, paint)
+                            restore()
+                        }
+
+                        // Brass peg pin on each divider
+                        val divRad = startAngle * PI / 180.0
+                        val px = center.x + ((wheelRadius - 4f) * cos(divRad)).toFloat()
+                        val py = center.y + ((wheelRadius - 4f) * sin(divRad)).toFloat()
+                        drawCircle(color = Color(0xFF451A03), radius = 5.5f, center = Offset(px, py))
+                        drawCircle(color = CasinoPalette.GoldLight, radius = 3.5f, center = Offset(px - 0.8f, py - 0.8f))
+                    }
+                }
+
+                // Inner brass bevel ring separating wheel from bezel
+                drawCircle(color = CasinoPalette.GoldMid, radius = wheelRadius, center = center, style = Stroke(width = 3.5f))
+
+                // 24 animated chasing marquee bulbs
+                val litIndex = bulbPhase.toInt() % 2
+                for (i in 0 until 24) {
+                    val angleRad = (i * 15.0) * PI / 180.0
+                    val bx = center.x + ((radius - 14f) * cos(angleRad)).toFloat()
+                    val by = center.y + ((radius - 14f) * sin(angleRad)).toFloat()
+                    val isLit = (i % 2) == litIndex
+                    drawCircle(
+                        color = if (isLit) Color(0xFFFFE58F).copy(alpha = 0.45f) else Color.Transparent,
+                        radius = 7.5f,
+                        center = Offset(bx, by)
+                    )
+                    drawCircle(
+                        color = if (isLit) Color(0xFFFFF7D6) else Color(0xFFD97706).copy(alpha = 0.55f),
+                        radius = 4f,
+                        center = Offset(bx, by)
+                    )
+                }
+
+                // Glossy top-left dome reflection
+                drawArc(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
+                    ),
+                    startAngle = 195f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - wheelRadius, center.y - wheelRadius),
+                    size = Size(wheelRadius * 2f, wheelRadius * 2f),
+                    style = Stroke(width = 16f, cap = StrokeCap.Round)
+                )
+            }
+
+            // Sculpted Center SPIN Hub Medallion
+            Box(
+                modifier = Modifier
+                    .size(66.dp)
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color(0xFFFFF3C4), CasinoPalette.GoldMid, Color(0xFF92400E))
+                        )
+                    )
+                    .border(2.5.dp, Color.White, CircleShape)
+                    .clickable(enabled = !isSpinning && user.spinsLeft > 0) {
+                        // Direct tap on center hub spins too!
+                        if (isSpinning || user.spinsLeft <= 0) return@clickable
+                        isSpinning = true
+                        lastPrize = null
+                        resultText = "Spinning fortune wheel..."
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSpinWheel { outcome ->
+                            when (outcome) {
+                                is RepoResult.Success -> {
+                                    val data = outcome.data
+                                    scope.launch {
+                                        val segCenter = data.winningIndex * sweepAngle + sweepAngle / 2f
+                                        val desiredMod = ((270f - segCenter) % 360f + 360f) % 360f
+                                        val currentMod = ((rotation.value % 360f) + 360f) % 360f
+                                        val deltaMod = ((desiredMod - currentMod) + 360f) % 360f
+                                        val target = rotation.value + (360f * 6f) + deltaMod
+                                        val tickJob = launch {
+                                            repeat(16) { step ->
+                                                audio?.playWheelPegTick()
+                                                pointerBounce.snapTo(-18f)
+                                                pointerBounce.animateTo(0f, tween(70))
+                                                delay((90L + step * 15L).coerceAtMost(290L))
+                                            }
                                         }
-                                    }
-                                    rotation.animateTo(
-                                        targetValue = target,
-                                        animationSpec = tween(
-                                            durationMillis = 3600,
-                                            easing = CubicBezierEasing(0.18f, 0.85f, 0.25f, 1f)
+                                        rotation.animateTo(
+                                            targetValue = target,
+                                            animationSpec = tween(3600, easing = CubicBezierEasing(0.18f, 0.85f, 0.25f, 1f))
                                         )
-                                    )
-                                    tickJob.cancel()
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (data.prizeWon >= 50L) {
-                                        audio?.playBigWin()
-                                    } else {
-                                        audio?.playWin()
+                                        tickJob.cancel()
+                                        pointerBounce.snapTo(0f)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (data.prizeWon >= 50L) audio?.playBigWin() else audio?.playWin()
+                                        triggerConfetti()
+                                        lastPrize = data.prizeWon
+                                        resultText = data.message
+                                        spinHistory.add(0, HistoryBead("+${data.prizeWon}", if (data.prizeWon >= 50L) CasinoPalette.GoldMid else CasinoPalette.NeonGreen))
+                                        if (spinHistory.size > 8) spinHistory.removeAt(spinHistory.lastIndex)
+                                        isSpinning = false
                                     }
-                                    triggerConfetti()
-                                    lastPrize = data.prizeWon
-                                    resultText = data.message
+                                }
+                                is RepoResult.Error -> {
+                                    resultText = outcome.message
                                     isSpinning = false
                                 }
                             }
-                            is RepoResult.Error -> {
-                                resultText = outcome.message
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF0B1020))))
+                        .border(1.dp, CasinoPalette.GoldLight.copy(alpha = 0.7f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isSpinning) "★" else "SPIN",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp
+                        ),
+                        color = CasinoPalette.GoldLight
+                    )
+                }
+            }
+
+            // Spring-loaded Metallic Flapper Pointer at 12 o'clock
+            Canvas(
+                modifier = Modifier
+                    .size(width = 38.dp, height = 38.dp)
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        rotationZ = pointerBounce.value
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.15f)
+                    }
+            ) {
+                val p = Path().apply {
+                    moveTo(size.width / 2f, size.height)
+                    lineTo(size.width * 0.12f, 4f)
+                    lineTo(size.width * 0.88f, 4f)
+                    close()
+                }
+                drawPath(p, color = Color.Black.copy(alpha = 0.45f))
+                drawPath(
+                    p,
+                    brush = Brush.verticalGradient(listOf(Color(0xFFFFE58F), Color(0xFFDC2626)))
+                )
+                drawPath(p, color = Color.White, style = Stroke(width = 3f))
+                drawCircle(color = CasinoPalette.GoldLight, radius = 6.5f, center = Offset(size.width / 2f, 9f))
+            }
+        }
+
+        GameStatusBanner(
+            text = resultText,
+            isWin = if (lastPrize != null) true else null,
+            playDefaultAudio = false
+        )
+
+        CasinoActionButton(
+            text = when {
+                isSpinning -> "SPINNING..."
+                user.spinsLeft > 0 -> "SPIN WHEEL (${user.spinsLeft} LEFT)"
+                else -> "NO SPINS LEFT TODAY"
+            },
+            accent = CasinoPalette.GoldMid,
+            contentColor = Color(0xFF2B1500),
+            enabled = !isSpinning && user.spinsLeft > 0,
+            testTag = "spin_now_button",
+            onClick = {
+                if (isSpinning || user.spinsLeft <= 0) return@CasinoActionButton
+                isSpinning = true
+                lastPrize = null
+                resultText = "Spinning fortune wheel..."
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSpinWheel { outcome ->
+                    when (outcome) {
+                        is RepoResult.Success -> {
+                            val data = outcome.data
+                            scope.launch {
+                                val segCenter = data.winningIndex * sweepAngle + sweepAngle / 2f
+                                val desiredMod = ((270f - segCenter) % 360f + 360f) % 360f
+                                val currentMod = ((rotation.value % 360f) + 360f) % 360f
+                                val deltaMod = ((desiredMod - currentMod) + 360f) % 360f
+                                val target = rotation.value + (360f * 6f) + deltaMod
+
+                                val tickJob = launch {
+                                    repeat(16) { step ->
+                                        audio?.playWheelPegTick()
+                                        pointerBounce.snapTo(-18f)
+                                        pointerBounce.animateTo(0f, tween(70))
+                                        delay((90L + step * 15L).coerceAtMost(290L))
+                                    }
+                                }
+                                rotation.animateTo(
+                                    targetValue = target,
+                                    animationSpec = tween(
+                                        durationMillis = 3600,
+                                        easing = CubicBezierEasing(0.18f, 0.85f, 0.25f, 1f)
+                                    )
+                                )
+                                tickJob.cancel()
+                                pointerBounce.snapTo(0f)
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (data.prizeWon >= 50L) audio?.playBigWin() else audio?.playWin()
+                                triggerConfetti()
+                                lastPrize = data.prizeWon
+                                resultText = data.message
+                                spinHistory.add(0, HistoryBead("+${data.prizeWon}", if (data.prizeWon >= 50L) CasinoPalette.GoldMid else CasinoPalette.NeonGreen))
+                                if (spinHistory.size > 8) spinHistory.removeAt(spinHistory.lastIndex)
                                 isSpinning = false
                             }
                         }
+                        is RepoResult.Error -> {
+                            resultText = outcome.message
+                            isSpinning = false
+                        }
                     }
-                },
-                enabled = !isSpinning && user.spinsLeft > 0,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("spin_now_button")
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (user.spinsLeft > 0) "Spin Now" else "No Spins Left",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
+                }
             }
-        }
+        )
     }
 }
 
@@ -742,192 +879,244 @@ private fun SlotMachineGameView(
     user: UserEntity,
     onPlaySlots: ((RepoResult<SlotOutcome>) -> Unit) -> Unit
 ) {
-    val extras = SpinEarnTokens.extras
     val audio = LocalGameAudio.current
     val triggerConfetti = LocalConfettiTrigger.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var reelValues by remember { mutableStateOf(listOf("🍒", "⭐", "７")) }
+    var reelValues by remember { mutableStateOf(listOf("🍒", "７", "⭐")) }
     var isSpinning by remember { mutableStateOf(false) }
-    var resultText by remember { mutableStateOf("Match 3 symbols or 2+ cherries to win!") }
-    var wonLast by remember { mutableStateOf(false) }
+    var resultText by remember { mutableStateOf("Match 3 symbols or any 2 🍒 to win!") }
+    var wonLast by remember { mutableStateOf<Boolean?>(null) }
 
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
+    val marqueeAnim = rememberInfiniteTransition(label = "slot_marquee")
+    val glowPulse by marqueeAnim.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(if (isSpinning) 220 else 750), RepeatMode.Reverse),
+        label = "slot_glow"
+    )
+
+    GameStageCard(
+        title = "Lucky 777 Slots",
+        subtitle = "3-reel Vegas cabinet • Jackpot 500 pts",
+        badge = "${user.slotsTokens} TOKENS",
+        accent = Color(0xFFE11D48)
     ) {
+        // Classic Las Vegas Cabinet Frame
         Column(
-            modifier = Modifier.padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(12.dp, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xFF4C0519), Color(0xFF1F0714), Color(0xFF0F172A)))
+                )
+                .border(
+                    width = 2.5.dp,
+                    brush = Brush.verticalGradient(listOf(CasinoPalette.GoldLight, CasinoPalette.GoldDark, CasinoPalette.GoldLight)),
+                    shape = RoundedCornerShape(22.dp)
+                )
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Slot Machine", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "Cost: 1 token per spin",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = extras.dangerContainer
-                ) {
-                    Text(
-                        text = "${user.slotsTokens} tokens",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = extras.danger,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            // Reel Frame
+            // Top Flashing Marquee Bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(extras.heroStart, Color(0xFF233063), extras.heroStart)
-                        )
-                    )
-                    .padding(16.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF881337), Color(0xFFBE123C), Color(0xFF881337))))
+                    .border(1.5.dp, CasinoPalette.GoldLight.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "★  JACKPOT  500  PTS  ★",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.6.sp
+                    ),
+                    color = CasinoPalette.GoldLight.copy(alpha = glowPulse)
+                )
+            }
+
+            // Reel Window with Brushed-Chrome Frame + Center Payline Laser
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF090D16))
+                    .border(2.dp, Color(0xFF94A3B8), RoundedCornerShape(16.dp))
+                    .padding(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    reelValues.forEach { symbol ->
+                    reelValues.forEachIndexed { idx, symbol ->
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(104.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White)
-                                .border(2.dp, extras.gold, RoundedCornerShape(16.dp)),
+                                .height(114.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color(0xFFCBD5E1),
+                                            Color(0xFFFFFFFF),
+                                            Color(0xFFFFFFFF),
+                                            Color(0xFF94A3B8)
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = if (wonLast == true) 2.5.dp else 1.5.dp,
+                                    color = if (wonLast == true) CasinoPalette.GoldMid else Color(0xFF475569),
+                                    shape = RoundedCornerShape(12.dp)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = symbol,
-                                fontSize = 44.sp
+                                fontSize = 46.sp
+                            )
+                            // Cylindrical glass sheen top & bottom
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(22.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.22f), Color.Transparent)))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(22.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f))))
                             )
                         }
                     }
                 }
-            }
 
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (wonLast) extras.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = resultText,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (wonLast) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                // Glowing Center Payline Laser
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(
+                            if (wonLast == true) CasinoPalette.GoldLight else Color(0xFFEF4444).copy(alpha = 0.55f)
+                        )
                 )
             }
+        }
 
-            Button(
-                onClick = {
-                    if (isSpinning || user.slotsTokens < 1) return@Button
-                    isSpinning = true
-                    wonLast = false
-                    resultText = "Spinning reels..."
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        GameStatusBanner(
+            text = resultText,
+            isWin = wonLast,
+            playDefaultAudio = false
+        )
 
-                    onPlaySlots { outcome ->
-                        when (outcome) {
-                            is RepoResult.Success -> {
-                                val data = outcome.data
-                                scope.launch {
-                                    repeat(12) { idx ->
-                                        reelValues = List(3) {
-                                            GameRules.slotSymbols[Random.nextInt(GameRules.slotSymbols.size)]
-                                        }
-                                        if (idx % 2 == 0) audio?.playSpinTick()
-                                        delay(75)
-                                    }
-                                    reelValues = data.reels
-                                    wonLast = data.winPoints > 0
-                                    resultText = data.message
-                                    if (wonLast) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (data.winPoints >= 100L) audio?.playBigWin() else audio?.playWin()
-                                        triggerConfetti()
-                                    } else {
-                                        audio?.playLoss()
-                                    }
-                                    isSpinning = false
+        CasinoActionButton(
+            text = when {
+                isSpinning -> "REELS SPINNING..."
+                user.slotsTokens > 0 -> "SPIN SLOTS (1 TOKEN)"
+                else -> "NO TOKENS LEFT"
+            },
+            accent = Color(0xFFE11D48),
+            enabled = !isSpinning && user.slotsTokens > 0,
+            testTag = "play_slots_button",
+            onClick = {
+                if (isSpinning || user.slotsTokens < 1) return@CasinoActionButton
+                isSpinning = true
+                wonLast = null
+                resultText = "Spinning reels..."
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                onPlaySlots { outcome ->
+                    when (outcome) {
+                        is RepoResult.Success -> {
+                            val data = outcome.data
+                            scope.launch {
+                                // Staggered 3-reel mechanical stop for authentic Vegas feel
+                                repeat(14) { step ->
+                                    val r0 = if (step >= 6) data.reels[0] else GameRules.slotSymbols.random()
+                                    val r1 = if (step >= 10) data.reels[1] else GameRules.slotSymbols.random()
+                                    val r2 = GameRules.slotSymbols.random()
+                                    reelValues = listOf(r0, r1, r2)
+                                    if (step == 6 || step == 10 || step % 2 == 0) audio?.playSlotReelTick()
+                                    delay(75)
                                 }
-                            }
-                            is RepoResult.Error -> {
-                                resultText = outcome.message
+                                reelValues = data.reels
+                                audio?.playSlotReelTick()
+                                wonLast = data.winPoints > 0
+                                resultText = data.message
+                                if (data.winPoints > 0) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (data.winPoints >= 100L) audio?.playSlotJackpot() else audio?.playWin()
+                                    triggerConfetti()
+                                } else {
+                                    audio?.playLoss()
+                                }
                                 isSpinning = false
                             }
                         }
+                        is RepoResult.Error -> {
+                            resultText = outcome.message
+                            isSpinning = false
+                        }
                     }
-                },
-                enabled = !isSpinning && user.slotsTokens > 0,
-                colors = ButtonDefaults.buttonColors(containerColor = extras.danger),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("play_slots_button")
-            ) {
-                Icon(Icons.Rounded.Casino, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (user.slotsTokens > 0) "Play Slots (1 Token)" else "No Tokens Left",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
+                }
             }
+        )
 
-            // Payout Table
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.fillMaxWidth()
+        // Compact Icon-Chip Payout Table
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color.Black.copy(alpha = 0.30f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        "Payout Table (fixed: any 2 🍒 win!)",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        "2× 🍒 anywhere = 10 pts   •   3× 🍒 = 25 pts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "3× 🍋 = 50 pts   •   3× 🍊 = 75 pts   •   3× 🍉 = 125 pts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "3× ⭐ = 250 pts   •   3× 🔔 = 375 pts   •   3× ７ = 500 pts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Text(
+                    "PAYOUT TABLE  •  ANY 2 🍒 WIN 10 PTS",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp),
+                    color = CasinoPalette.GoldLight,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf("🍒×3" to "25", "🍋×3" to "50", "🍊×3" to "75", "🍉×3" to "125").forEach { (k, v) ->
+                        PayoutBadge(k, v)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf("⭐×3" to "250", "🔔×3" to "375", "７×3" to "500").forEach { (k, v) ->
+                        PayoutBadge(k, v, highlight = k.startsWith("７"))
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PayoutBadge(combo: String, pts: String, highlight: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (highlight) CasinoPalette.GoldMid.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+            .border(1.dp, if (highlight) CasinoPalette.GoldLight.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(combo, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+        Text(pts, fontSize = 11.sp, color = CasinoPalette.GoldLight, fontWeight = FontWeight.Black)
     }
 }
 
@@ -936,7 +1125,6 @@ private fun ScratchCardGameView(
     user: UserEntity,
     onScratchCard: ((RepoResult<ScratchOutcome>) -> Unit) -> Unit
 ) {
-    val extras = SpinEarnTokens.extras
     val audio = LocalGameAudio.current
     val triggerConfetti = LocalConfettiTrigger.current
     val haptic = LocalHapticFeedback.current
@@ -944,12 +1132,23 @@ private fun ScratchCardGameView(
     var isLoading by remember { mutableStateOf(false) }
     var currentPrize by remember { mutableStateOf<Long?>(null) }
     var revealed by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Tap Reveal or drag across the silver foil!") }
+    var statusText by remember { mutableStateOf("Drag across the metallic foil or tap Reveal!") }
     var scratchDragCount by remember { mutableIntStateOf(0) }
     var canvasWidth by remember { mutableFloatStateOf(1f) }
 
+    val shimmerAnim = rememberInfiniteTransition(label = "foil_shimmer")
+    val shimmerX by shimmerAnim.animateFloat(
+        initialValue = -0.3f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+        label = "shimmer_x"
+    )
+
+    val scratchProgress = if (revealed) 1f else (scratchDragCount / 18f).coerceIn(0f, 1f)
+
     fun triggerScratch() {
         if (isLoading || revealed || user.scratchCardsLeft <= 0) return
+        audio?.playScratchFoil()
         isLoading = true
         onScratchCard { outcome ->
             when (outcome) {
@@ -978,202 +1177,224 @@ private fun ScratchCardGameView(
         currentPrize = null
         scratchPoints.clear()
         scratchDragCount = 0
-        statusText = "Scratch the card above to uncover your prize!"
+        statusText = "Scratch the golden foil to reveal your prize!"
     }
 
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
+    GameStageCard(
+        title = "Gold Scratcher",
+        subtitle = "Instant foil ticket • Win up to 100 pts",
+        badge = "${user.scratchCardsLeft} TICKETS",
+        accent = Color(0xFFF59E0B)
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        // Scratch Progress Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Scratch & Win", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "Drag to scratch foil",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = extras.goldContainer
-                ) {
-                    Text(
-                        text = "${user.scratchCardsLeft} left",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = extras.onGoldContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            // Interactive Scratch Foil Surface
+            Text(
+                text = "FOIL CLEARED",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
+                color = CasinoPalette.MutedText
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.linearGradient(
-                            if (revealed && (currentPrize ?: 0L) > 0L) {
-                                listOf(extras.goldContainer, Color(0xFFFFE599))
-                            } else {
-                                listOf(
-                                    MaterialTheme.colorScheme.surfaceVariant,
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                )
-                            }
-                        )
-                    )
-                    .border(2.dp, extras.gold.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
-                    .testTag("scratch_card_area"),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.12f))
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = if (revealed) Icons.Rounded.AutoAwesome else Icons.Rounded.ConfirmationNumber,
-                        contentDescription = null,
-                        tint = if (revealed && (currentPrize ?: 0L) > 0L) extras.gold else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = when {
-                            !revealed -> "Prize Hidden"
-                            (currentPrize ?: 0L) > 0L -> "+${currentPrize} PTS!"
-                            else -> "No Win"
-                        },
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                if (!revealed) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                            .pointerInput(user.scratchCardsLeft, revealed) {
-                                detectDragGestures(
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        canvasWidth = size.width.toFloat().coerceAtLeast(1f)
-                                        scratchPoints.add(change.position)
-                                        scratchDragCount++
-                                        if (scratchDragCount >= 18) {
-                                            triggerScratch()
-                                        }
-                                    }
-                                )
-                            }
-                    ) {
-                        // Draw foil layer
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                listOf(Color(0xFF94A3B8), Color(0xFFCBD5E1), Color(0xFF64748B))
-                            )
-                        )
-                        // Subtle shimmer stripes
-                        val stripeColor = Color.White.copy(alpha = 0.18f)
-                        for (x in -200..size.width.toInt() + 200 step 64) {
-                            drawLine(
-                                color = stripeColor,
-                                start = Offset(x.toFloat(), 0f),
-                                end = Offset(x.toFloat() - 80f, size.height),
-                                strokeWidth = 18f
-                            )
-                        }
-                        // Erase dragged strokes
-                        if (scratchPoints.isNotEmpty()) {
-                            scratchPoints.forEach { pt ->
-                                drawCircle(
-                                    color = Color.Transparent,
-                                    radius = 38f,
-                                    center = pt,
-                                    blendMode = BlendMode.Clear
-                                )
-                            }
-                        }
-                    }
-
-                    if (scratchPoints.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.45f)
-                        ) {
-                            Text(
-                                text = if (user.scratchCardsLeft > 0) "SCRATCH HERE" else "NO CARDS LEFT",
-                                style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.2.sp),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (revealed && (currentPrize ?: 0L) > 0L) extras.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (revealed && (currentPrize ?: 0L) > 0L) extras.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(scratchProgress)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.horizontalGradient(listOf(CasinoPalette.GoldMid, CasinoPalette.GoldLight)))
                 )
             }
+            Text(
+                text = "${(scratchProgress * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = CasinoPalette.GoldLight
+            )
+        }
 
-            if (revealed) {
-                OutlinedButton(
-                    onClick = ::resetCard,
-                    enabled = user.scratchCardsLeft > 0,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("scratch_next_card_button")
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (user.scratchCardsLeft > 0) "Next Scratch Card" else "Come Back Tomorrow")
-                }
-            } else {
-                Button(
-                    onClick = ::triggerScratch,
-                    enabled = !isLoading && user.scratchCardsLeft > 0,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extras.gold,
-                        contentColor = Color(0xFF2B1B00)
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("scratch_reveal_button")
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+        // Authentic Perforated Ticket Surface
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(194.dp)
+                .shadow(12.dp, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        if (revealed && (currentPrize ?: 0L) > 0L) {
+                            listOf(Color(0xFF78350F), Color(0xFFB45309), Color(0xFF78350F))
+                        } else {
+                            listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                        }
+                    )
+                )
+                .border(2.5.dp, CasinoPalette.GoldMid, RoundedCornerShape(22.dp))
+                .testTag("scratch_card_area"),
+            contentAlignment = Alignment.Center
+        ) {
+            // Revealed prize vault background
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = when {
+                        !revealed -> "✦"
+                        (currentPrize ?: 0L) > 0L -> "🏆"
+                        else -> "✦"
+                    },
+                    fontSize = 38.sp
+                )
+                Text(
+                    text = when {
+                        !revealed -> "HIDDEN PRIZE"
+                        (currentPrize ?: 0L) > 0L -> "+${currentPrize} PTS"
+                        else -> "NO WIN"
+                    },
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black, letterSpacing = 1.sp),
+                    color = if (revealed && (currentPrize ?: 0L) > 0L) CasinoPalette.GoldLight else Color.White
+                )
+                if (revealed && (currentPrize ?: 0L) > 0L) {
                     Text(
-                        if (user.scratchCardsLeft > 0) "Reveal Card" else "No Cards Left",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        text = "INSTANT TICKET WINNER!",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold),
+                        color = Color(0xFF86EFAC)
                     )
                 }
             }
+
+            if (!revealed) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .pointerInput(user.scratchCardsLeft, revealed) {
+                            detectDragGestures(
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    canvasWidth = size.width.toFloat().coerceAtLeast(1f)
+                                    scratchPoints.add(change.position)
+                                    scratchDragCount++
+                                    if (scratchDragCount % 4 == 1) audio?.playScratchFoil()
+                                    if (scratchDragCount >= 18) {
+                                        triggerScratch()
+                                    }
+                                }
+                            )
+                        }
+                ) {
+                    // Rich holographic silver-platinum foil
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            listOf(Color(0xFF64748B), Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFFCBD5E1), Color(0xFF475569))
+                        )
+                    )
+                    // Moving metallic glint band
+                    val glintCenter = shimmerX * size.width
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.55f), Color.Transparent),
+                            start = Offset(glintCenter - 90f, 0f),
+                            end = Offset(glintCenter + 90f, size.height)
+                        )
+                    )
+                    // Subtle embossed inner ticket frame
+                    drawRoundRect(
+                        color = Color(0xFF334155).copy(alpha = 0.35f),
+                        topLeft = Offset(14f, 14f),
+                        size = Size(size.width - 28f, size.height - 28f),
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                        style = Stroke(width = 2f)
+                    )
+                    // Erase dragged strokes
+                    scratchPoints.forEach { pt ->
+                        drawCircle(
+                            color = Color.Transparent,
+                            radius = 42f,
+                            center = pt,
+                            blendMode = BlendMode.Clear
+                        )
+                    }
+                }
+
+                if (scratchPoints.isEmpty()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0F172A).copy(alpha = 0.72f))
+                            .border(1.5.dp, CasinoPalette.GoldLight.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (user.scratchCardsLeft > 0) "SCRATCH HERE" else "NO TICKETS LEFT",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 1.6.sp
+                            ),
+                            color = CasinoPalette.GoldLight
+                        )
+                        if (user.scratchCardsLeft > 0) {
+                            Text(
+                                text = "WIN UP TO 100 PTS",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Left & Right ticket notch cutouts
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(20.dp)
+                    .graphicsLayer { translationX = -10.dp.toPx() }
+                    .clip(CircleShape)
+                    .background(CasinoPalette.CabinetBottom)
+                    .border(2.dp, CasinoPalette.GoldMid, CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(20.dp)
+                    .graphicsLayer { translationX = 10.dp.toPx() }
+                    .clip(CircleShape)
+                    .background(CasinoPalette.CabinetBottom)
+                    .border(2.dp, CasinoPalette.GoldMid, CircleShape)
+            )
+        }
+
+        GameStatusBanner(
+            text = statusText,
+            isWin = if (revealed) (currentPrize ?: 0L) > 0L else null,
+            playDefaultAudio = false
+        )
+
+        if (revealed) {
+            CasinoActionButton(
+                text = if (user.scratchCardsLeft > 0) "NEXT SCRATCH TICKET" else "COME BACK TOMORROW",
+                accent = CasinoPalette.GoldMid,
+                contentColor = Color(0xFF2B1500),
+                enabled = user.scratchCardsLeft > 0,
+                testTag = "scratch_next_card_button",
+                onClick = ::resetCard
+            )
+        } else {
+            CasinoActionButton(
+                text = if (user.scratchCardsLeft > 0) "REVEAL TICKET NOW" else "NO TICKETS LEFT",
+                accent = Color(0xFFF59E0B),
+                contentColor = Color(0xFF2B1500),
+                enabled = !isLoading && user.scratchCardsLeft > 0,
+                testTag = "scratch_reveal_button",
+                onClick = ::triggerScratch
+            )
         }
     }
 }
+
